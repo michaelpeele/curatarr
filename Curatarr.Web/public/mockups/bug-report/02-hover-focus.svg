@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+  <rect width="1200" height="760" fill="#F7EFDD"/>
+  <text x="48" y="52" font-family="Playfair Display, Georgia, serif" font-size="26" fill="#2B211A">Curatarr — bug report button</text>
+  <text x="48" y="80" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Placement A · hover and focus state · accessible name "Report a bug"</text>
+  <rect x="1000" y="30" width="152" height="28" rx="14" fill="#2B211A"/>
+  <text x="1076" y="49" font-size="11" letter-spacing="1" text-anchor="middle" fill="#F5E6C4" font-family="Inter, Arial, sans-serif">APPROVAL CANDIDATE</text>
+  <text x="48" y="112" font-size="13" font-weight="600" fill="#B8860B" font-family="Inter, Arial, sans-serif">02 — Hover / focus</text>
+    <rect x="48" y="126" width="1104" height="536" rx="12" fill="#FFFFFF" stroke="#DCD3C2"/>
+    <rect x="48" y="126" width="184" height="536" fill="#FFFFFF"/>
+    <line x1="232" y1="126" x2="232" y2="662" stroke="#DCD3C2"/>
+    <rect x="66" y="146" width="28" height="28" rx="7" fill="#D4AF37"/>
+    <text x="80" y="166" font-family="Playfair Display, Georgia, serif" font-size="19" fill="#2B211A" text-anchor="middle">C</text>
+    <text x="102" y="166" font-family="Playfair Display, Georgia, serif" font-size="15" fill="#2B211A">Curatarr</text>
+    <rect x="62" y="189" width="156" height="34" rx="7" fill="#F5E6C4" opacity="0.65"/>
+    <text x="78" y="208" font-size="13" fill="#B8860B" font-family="Inter, Arial, sans-serif">Library</text>
+    <text x="78" y="252" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Calendar</text>
+    <text x="78" y="296" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Account</text>
+    <text x="78" y="340" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Sources</text>
+    <text x="78" y="384" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Libraries</text>
+    <text x="78" y="428" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Rules</text>
+    <text x="78" y="472" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Users</text>
+    <text x="78" y="516" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Settings</text>
+    <rect x="232" y="126" width="920" height="536" fill="#F7EFDD"/>
+    <rect x="232" y="126" width="920" height="50" fill="#FFFFFF"/>
+    <line x1="232" y1="176" x2="1152" y2="176" stroke="#DCD3C2"/>
+    <text x="258" y="157" font-family="Playfair Display, Georgia, serif" font-size="17" fill="#2B211A">Library</text>
+    <text x="334" y="157" font-size="12" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Peele's Kids Movies</text>
+    <rect x="1086" y="132" width="42" height="42" rx="10" fill="none" stroke="#E8C766" stroke-width="4" opacity="0.45"/>
+    <rect x="1090" y="136" width="34" height="34" rx="7" fill="transparent" stroke="#B8860B" stroke-width="2"/>
+    <g transform="translate(1095,141)" shape-rendering="crispEdges">
+    <rect x="6" y="1" width="4" height="2" fill="#D4AF37"/>
+    <rect x="14" y="1" width="4" height="2" fill="#D4AF37"/>
+    <rect x="8" y="3" width="2" height="3" fill="#2B211A"/>
+    <rect x="14" y="3" width="2" height="3" fill="#2B211A"/>
+    <rect x="6" y="6" width="12" height="4" fill="#2B211A"/>
+    <rect x="8" y="7" width="2" height="2" fill="#D4AF37"/>
+    <rect x="14" y="7" width="2" height="2" fill="#D4AF37"/>
+    <rect x="8" y="10" width="8" height="5" fill="#2B211A"/>
+    <rect x="7" y="15" width="10" height="5" fill="#D4AF37"/>
+    <rect x="8" y="17" width="8" height="1" fill="#2B211A" opacity="0.35"/>
+    <rect x="8" y="19" width="8" height="1" fill="#2B211A" opacity="0.35"/>
+    <rect x="4" y="8" width="3" height="2" fill="#2B211A"/>
+    <rect x="17" y="8" width="3" height="2" fill="#2B211A"/>
+    <rect x="3" y="12" width="4" height="2" fill="#2B211A"/>
+    <rect x="17" y="12" width="4" height="2" fill="#2B211A"/>
+    <rect x="4" y="16" width="3" height="2" fill="#2B211A"/>
+    <rect x="17" y="16" width="3" height="2" fill="#2B211A"/>
+  </g>
+    <rect x="986" y="176" width="112" height="28" rx="7" fill="#2B211A"/>
+    <text x="1042" y="195" font-size="12" fill="#F5E6C4" text-anchor="middle" font-family="Inter, Arial, sans-serif">Report a bug</text>
+    <path d="M1104 176 L1109 170 L1114 176 Z" fill="#2B211A"/>
+    <rect x="248" y="182" width="888" height="438" rx="8" fill="none" stroke="#B8860B" stroke-width="2" stroke-dasharray="8 6" opacity="0.85"/>
+    <text x="260" y="199" font-size="10" fill="#B8860B" font-family="Inter, Arial, sans-serif">main#app-content</text>
+    <g>
+      <rect x="258" y="210" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="264" y="216" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="324" cy="276" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="266" y="355" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">12 Angry Men</text>
+      <rect x="266" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="298" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="404" y="210" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="410" y="216" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="470" cy="276" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="412" y="355" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">12 Days</text>
+      <rect x="412" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="444" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="550" y="210" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="556" y="216" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="616" cy="276" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="558" y="355" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">12 Years</text>
+      <rect x="558" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="590" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="696" y="210" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="702" y="216" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="762" cy="276" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="704" y="355" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">The Garden</text>
+      <rect x="704" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="736" y="364" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="258" y="412" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="264" y="418" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="324" cy="478" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="266" y="557" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">The Matrix</text>
+      <rect x="266" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="298" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="404" y="412" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="410" y="418" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="470" cy="478" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="412" y="557" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">Toy Story</text>
+      <rect x="412" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="444" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="550" y="412" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="556" y="418" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="616" cy="478" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="558" y="557" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">Night Shift</text>
+      <rect x="558" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="590" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="696" y="412" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="702" y="418" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="762" cy="478" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="704" y="557" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">Finding Nemo</text>
+      <rect x="704" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="736" y="566" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <rect x="232" y="622" width="920" height="40" fill="#FFFFFF"/>
+    <line x1="232" y1="622" x2="1152" y2="622" stroke="#DCD3C2"/>
+    <text x="258" y="647" font-size="12" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Library</text>
+    <text x="350" y="647" font-size="12" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Scan / Sync / Schedule</text>
+    <text x="862" y="647" font-size="11" fill="#9A8F80" font-family="Inter, Arial, sans-serif">michael.peele@gmail.com</text>
+    <text x="1090" y="647" font-size="12" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Sign out</text>
+
+  <line x1="48" y1="690" x2="1152" y2="690" stroke="#DCD3C2"/>
+  <text x="48" y="714" font-size="12" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Hover/focus: gold ring and tooltip "Report a bug". Native title and aria-label match.</text>
+  <text x="1152" y="714" font-size="12" text-anchor="end" fill="#9A8F80" font-family="Inter, Arial, sans-serif">Review board</text>
+</svg>

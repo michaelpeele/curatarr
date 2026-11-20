@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Curatarr — pending Sync visibility review</title>
+  <style>
+    :root {
+      --page: #F7EFDD;
+      --card: #FFFFFF;
+      --border: #DCD3C2;
+      --gold: #D4AF37;
+      --gold-dark: #B8860B;
+      --gold-light: #F5E6C4;
+      --walnut: #2B211A;
+      --secondary: #6B5F52;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px;
+      background: var(--page);
+      color: var(--walnut);
+      font-family: Inter, Arial, sans-serif;
+    }
+    header { max-width: 1240px; margin: 0 auto 24px; }
+    h1 { font-family: Georgia, serif; font-size: 30px; margin: 0 0 8px; }
+    p { margin: 0 0 8px; color: var(--secondary); line-height: 1.5; }
+    .note { font-size: 14px; }
+    .toolbar {
+      max-width: 1240px;
+      margin: 0 auto 24px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    button {
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--gold-dark);
+      border-radius: 8px;
+      background: var(--gold);
+      color: var(--walnut);
+      padding: 9px 14px;
+    }
+    button:hover { background: var(--gold-light); }
+    #status { font-size: 14px; color: var(--secondary); }
+    .grid {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 22px;
+    }
+    .item {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .item.reference { border-color: var(--gold); }
+    .item-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    h2 { font-family: Georgia, serif; font-size: 19px; margin: 0 0 4px; }
+    .desc { font-size: 13px; color: var(--secondary); }
+    label.pick {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      background: var(--gold-light);
+      border-radius: 999px;
+      padding: 6px 10px;
+    }
+    label.pick input { accent-color: var(--gold-dark); }
+    a.shot { display: block; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    a.shot img { display: block; width: 100%; height: auto; }
+    .links { margin-top: 10px; font-size: 13px; display: flex; gap: 14px; }
+    a { color: var(--gold-dark); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Curatarr — pending Sync visibility</h1>
+    <p class="note">Static review boards only. No app code changed.</p>
+    <p class="note">Each board shows hide-pending and add-pending cards. Select one or more candidates, then copy the approval list.</p>
+    <p class="note">Rule-page Sync button is logged separately as a UI fix; it is not mocked here.</p>
+  </header>
+
+  <div class="toolbar">
+    <label class="pick"><input type="checkbox" id="select-all"> Select all candidates</label>
+    <button type="button" id="copy">Copy approval list</button>
+    <span id="status" role="status"></span>
+  </div>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const boards = [
+      { id: 'current', no: '00', name: 'Current (reference)', desc: 'Icon colour only', reference: true },
+      { id: 'brighter', no: '01', name: 'Brighter gold', desc: 'gold-300 icon on cream tint' },
+      { id: 'badge', no: '02', name: 'In-theme badge', desc: 'gold-500 button, gold-100 icon' },
+      { id: 'border', no: '03', name: 'Border highlight', desc: 'card frame turns gold-600' },
+      { id: 'dim', no: '04', name: 'Poster dim', desc: 'subtle walnut veil + brighter icon' },
+      { id: 'overlay', no: '05', name: 'Overlay label', desc: 'top chip with pending Sync text' },
+      { id: 'strip', no: '06', name: 'Status strip', desc: 'bottom band across poster' },
+      { id: 'caption', no: '07', name: 'Inline caption', desc: 'text below the action row' },
+      { id: 'combined', no: '08', name: 'Combined (recommended)', desc: 'brighter icon + border + chip' },
+      { id: 'grayscale', no: '09', name: 'Gray hide / bright add', desc: 'grayscale hide poster; slightly brighter add poster' },
+      { id: 'combo10', no: '10', name: '2+6+3+9 · +10%', desc: 'badge + strip + border + gray/bright; add poster +10%' },
+      { id: 'combo11', no: '11', name: '2+6+3+9 · +15%', desc: 'badge + strip + border + gray/bright; add poster +15%' },
+      { id: 'combo12', no: '12', name: '2+6+3+9 · +20%', desc: 'badge + strip + border + gray/bright; add poster +20%' },
+      { id: 'combo13', no: '13', name: '2+6+3+9 · +25%', desc: 'badge + strip + border + gray/bright; add poster +25%' }
+    ];
+
+    const grid = document.getElementById('grid');
+    for (const b of boards) {
+      const item = document.createElement('section');
+      item.className = 'item' + (b.reference ? ' reference' : '');
+      item.innerHTML = `
+        <div class="item-head">
+          <div>
+            <h2>${b.no} — ${b.name}</h2>
+            <div class="desc">${b.desc}</div>
+          </div>
+          ${b.reference ? '' : `<label class="pick"><input class="pick-box" type="checkbox" data-label="${b.no} ${b.name}" data-id="${b.id}"> Approve</label>`}
+        </div>
+        <a class="shot" href="${b.id}.svg" target="_blank" rel="noopener">
+          <img src="screenshots/${b.id}.png" alt="${b.name} preview">
+        </a>
+        <div class="links">
+          <a href="${b.id}.svg" target="_blank" rel="noopener">Full SVG</a>
+          <a href="screenshots/${b.id}.png" target="_blank" rel="noopener">Full PNG</a>
+        </div>`;
+      grid.appendChild(item);
+    }
+
+    const status = document.getElementById('status');
+    document.getElementById('select-all').addEventListener('change', (e) => {
+      document.querySelectorAll('.pick-box').forEach(box => { box.checked = e.target.checked; });
+    });
+
+    async function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+
+    document.getElementById('copy').addEventListener('click', async () => {
+      const picks = [...document.querySelectorAll('.pick-box:checked')].map(el => el.dataset.label);
+      const text = picks.length ? `Approved: ${picks.join('; ')}` : 'No options selected';
+      try {
+        await copyText(text);
+        status.textContent = picks.length ? `Copied ${picks.length} selection(s).` : 'No options selected.';
+      } catch (err) {
+        status.textContent = text;
+      }
+    });
+  </script>
+</body>
+</html>

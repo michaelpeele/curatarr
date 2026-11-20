@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Curatarr — bug report button review</title>
+  <style>
+    :root {
+      --page: #F7EFDD;
+      --card: #FFFFFF;
+      --border: #DCD3C2;
+      --gold: #D4AF37;
+      --gold-dark: #B8860B;
+      --gold-light: #F5E6C4;
+      --walnut: #2B211A;
+      --secondary: #6B5F52;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px;
+      background: var(--page);
+      color: var(--walnut);
+      font-family: Inter, Arial, sans-serif;
+    }
+    header, .toolbar { max-width: 1240px; margin: 0 auto 24px; }
+    h1 { font-family: Georgia, serif; font-size: 30px; margin: 0 0 8px; }
+    p { margin: 0 0 8px; color: var(--secondary); line-height: 1.5; }
+    .note { font-size: 14px; }
+    a { color: var(--gold-dark); }
+    .toolbar {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    button {
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--gold-dark);
+      border-radius: 8px;
+      background: var(--gold);
+      color: var(--walnut);
+      padding: 9px 14px;
+    }
+    button:hover { background: var(--gold-light); }
+    #status { font-size: 14px; color: var(--secondary); }
+    .grid {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 22px;
+    }
+    .item {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .item.reference { border-color: var(--gold); }
+    .item-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    h2 { font-family: Georgia, serif; font-size: 19px; margin: 0 0 4px; }
+    .desc { font-size: 13px; color: var(--secondary); }
+    label.pick {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      background: var(--gold-light);
+      border-radius: 999px;
+      padding: 6px 10px;
+    }
+    label.pick input { accent-color: var(--gold-dark); }
+    a.shot { display: block; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    a.shot img { display: block; width: 100%; height: auto; }
+    .links { margin-top: 10px; font-size: 13px; display: flex; gap: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Curatarr — bug report button</h1>
+    <p class="note">Static review boards only. No app code changed.</p>
+    <p class="note">Approved direction: global top-right header row and automatic page-content capture with a text-only fallback.</p>
+    <p class="note"><a href="../index.html">Back to pending Sync visibility boards</a></p>
+  </header>
+
+  <div class="toolbar">
+    <label class="pick"><input type="checkbox" id="select-all"> Select all candidates</label>
+    <button type="button" id="copy">Copy approval list</button>
+    <span id="status" role="status"></span>
+  </div>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const boards = [
+      { id: '00-current', no: '00', name: 'Current reference', desc: 'No header, no bug button', reference: true },
+      { id: '01-header-rest', no: '01', name: 'Placement A — rest', desc: 'Slim header row; icon-only bug button top right' },
+      { id: '02-hover-focus', no: '02', name: 'Hover / focus', desc: 'Gold focus ring and Report a bug tooltip' },
+      { id: '03-panel-open', no: '03', name: 'Panel open', desc: 'Page, details, screenshot checkbox, Send/Cancel; capture outline' },
+      { id: '04-text-fallback', no: '04', name: 'Text-only fallback', desc: 'Screenshot unavailable; report keeps page + details' },
+      { id: '05-narrow', no: '05', name: 'Narrow viewport', desc: 'Panel anchors under the header and stays inside the screen' },
+      { id: '06-dark', no: '06', name: 'Dark theme', desc: 'Walnut panel on walnut page; gold ramp retained' }
+    ];
+
+    const grid = document.getElementById('grid');
+    for (const b of boards) {
+      const item = document.createElement('section');
+      item.className = 'item' + (b.reference ? ' reference' : '');
+      item.innerHTML = `
+        <div class="item-head">
+          <div>
+            <h2>${b.no} — ${b.name}</h2>
+            <div class="desc">${b.desc}</div>
+          </div>
+          ${b.reference ? '' : `<label class="pick"><input class="pick-box" type="checkbox" data-label="${b.no} ${b.name}" data-id="${b.id}"> Approve</label>`}
+        </div>
+        <a class="shot" href="${b.id}.svg" target="_blank" rel="noopener">
+          <img src="screenshots/${b.id}.png" alt="${b.name} preview">
+        </a>
+        <div class="links">
+          <a href="${b.id}.svg" target="_blank" rel="noopener">Full SVG</a>
+          <a href="screenshots/${b.id}.png" target="_blank" rel="noopener">Full PNG</a>
+        </div>`;
+      grid.appendChild(item);
+    }
+
+    const status = document.getElementById('status');
+    document.getElementById('select-all').addEventListener('change', (e) => {
+      document.querySelectorAll('.pick-box').forEach(box => { box.checked = e.target.checked; });
+    });
+
+    async function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+
+    document.getElementById('copy').addEventListener('click', async () => {
+      const picks = [...document.querySelectorAll('.pick-box:checked')].map(el => el.dataset.label);
+      const text = picks.length ? `Approved: ${picks.join('; ')}` : 'No options selected';
+      try {
+        await copyText(text);
+        status.textContent = picks.length ? `Copied ${picks.length} selection(s).` : 'No options selected.';
+      } catch (err) {
+        status.textContent = text;
+      }
+    });
+  </script>
+</body>
+</html>

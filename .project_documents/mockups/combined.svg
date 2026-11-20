@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+  <rect width="1200" height="760" fill="#F7EFDD"/>
+  <text x="48" y="56" font-family="Playfair Display, Georgia, serif" font-size="26" fill="#2B211A">Curatarr — pending Sync visibility</text>
+  <text x="48" y="84" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6B5F52">UAT follow-up 2 · Combined · brighter icon + border + chip (recommended)</text>
+  <rect x="1000" y="34" width="152" height="28" rx="14" fill="#2B211A"/>
+  <text x="1076" y="53" font-family="Inter, Arial, sans-serif" font-size="11" letter-spacing="1" text-anchor="middle" fill="#F5E6C4">APPROVAL CANDIDATE</text>
+  <text x="220" y="126" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="600" fill="#B8860B">08 — Combined</text>
+  
+      <rect x="216" y="136" width="328" height="568" rx="15" fill="none" stroke="#E8C766" stroke-width="6" opacity="0.24"/>
+      <rect x="220" y="140" width="320" height="560" rx="12" fill="#FFFFFF" stroke="#B8860B" stroke-width="3"/>
+      
+        <rect x="234" y="154" width="292" height="438" rx="6" fill="#3A2E24"/>
+        <circle cx="449" cy="274" r="86" fill="#D4AF37" opacity="0.28"/>
+        <path d="M234 454 Q314 374 394 450 T526 432 L526 592 L234 592 Z" fill="#6B8552" opacity="0.72"/>
+        <text x="256" y="222" font-family="Playfair Display, Georgia, serif" font-size="28" fill="#F5E6C4">THE</text>
+        <text x="256" y="254" font-family="Playfair Display, Georgia, serif" font-size="28" fill="#F5E6C4">GARDEN</text>
+        <text x="256" y="554" font-family="Inter, Arial, sans-serif" font-size="11" letter-spacing="2" fill="#E8C766" opacity="0.9">A CURATARR SAMPLE</text>
+        
+      <rect x="234" y="154" width="292" height="438" rx="6" fill="#2B211A" opacity="0.10"/>
+      
+      <rect x="246" y="166" width="190" height="30" rx="15" fill="#2B211A" opacity="0.9"/>
+      <rect x="246" y="166" width="4" height="30" rx="2" fill="#D4AF37"/>
+      <text x="260" y="186" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#F5E6C4">HIDE · PENDING SYNC</text>
+      <text x="420" y="186" font-family="Inter, Arial, sans-serif" font-size="14" text-anchor="end" fill="#E8C766">↻</text>
+    
+      
+      <text x="234" y="624" font-family="Playfair Display, Georgia, serif" font-size="14" fill="#2B211A">Night Shift</text>
+      <rect x="234" y="638" width="28" height="26" rx="8" fill="none" stroke="#DCD3C2"/>
+      <rect x="268" y="638" width="28" height="26" rx="8" fill="none" stroke="#DCD3C2"/>
+      <rect x="234" y="638" width="28" height="26" rx="8" fill="#F7EFDD"/><g transform="translate(239,642) scale(0.72)">
+      <path d="M20 6 9 17l-5-5" fill="none" stroke="#E8C766" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+      <rect x="268" y="638" width="28" height="26" rx="8" fill="#F7EFDD"/><g transform="translate(273,642) scale(0.75)">
+      <path d="M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12Z" fill="none" stroke="#E8C766" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="12" cy="12" r="3" fill="none" stroke="#E8C766" stroke-width="2.2"/>
+    </g>
+      
+    
+      <rect x="656" y="136" width="328" height="568" rx="15" fill="none" stroke="#E8C766" stroke-width="6" opacity="0.24"/>
+      <rect x="660" y="140" width="320" height="560" rx="12" fill="#FFFFFF" stroke="#B8860B" stroke-width="3"/>
+      
+        <rect x="674" y="154" width="292" height="438" rx="6" fill="#1E1712"/>
+        <rect x="692" y="172" width="256" height="402" rx="4" fill="none" stroke="#B9CFE0" stroke-width="1" opacity="0.45"/>
+        <circle cx="820" cy="324" r="72" fill="#B9CFE0" opacity="0.18"/>
+        <path d="M714 484 L820 368 L926 484 Z" fill="#B8860B" opacity="0.62"/>
+        <text x="696" y="232" font-family="Playfair Display, Georgia, serif" font-size="27" fill="#F5E6C4">NIGHT</text>
+        <text x="696" y="262" font-family="Playfair Display, Georgia, serif" font-size="27" fill="#F5E6C4">SHIFT</text>
+        <text x="696" y="554" font-family="Inter, Arial, sans-serif" font-size="11" letter-spacing="2" fill="#E8C766" opacity="0.9">A CURATARR SAMPLE</text>
+        
+      <rect x="674" y="154" width="292" height="438" rx="6" fill="#2B211A" opacity="0.10"/>
+      
+      <rect x="686" y="166" width="190" height="30" rx="15" fill="#2B211A" opacity="0.9"/>
+      <rect x="686" y="166" width="4" height="30" rx="2" fill="#D4AF37"/>
+      <text x="700" y="186" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#F5E6C4">ADD · PENDING SYNC</text>
+      <text x="860" y="186" font-family="Inter, Arial, sans-serif" font-size="14" text-anchor="end" fill="#E8C766">↻</text>
+    
+      
+      <text x="674" y="624" font-family="Playfair Display, Georgia, serif" font-size="14" fill="#2B211A">The Garden</text>
+      <rect x="674" y="638" width="28" height="26" rx="8" fill="none" stroke="#DCD3C2"/>
+      <rect x="708" y="638" width="28" height="26" rx="8" fill="none" stroke="#DCD3C2"/>
+      <rect x="674" y="638" width="28" height="26" rx="8" fill="#F7EFDD"/><g transform="translate(679,642) scale(0.72)">
+      <path d="M20 6 9 17l-5-5" fill="none" stroke="#E8C766" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+      <rect x="708" y="638" width="28" height="26" rx="8" fill="#F7EFDD"/><g transform="translate(713,642) scale(0.75)">
+      <path d="M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12Z" fill="none" stroke="#E8C766" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="12" cy="12" r="3" fill="none" stroke="#E8C766" stroke-width="2.2"/>
+    </g>
+      
+    
+  <line x1="48" y1="718" x2="1152" y2="718" stroke="#DCD3C2"/>
+  <text x="48" y="742" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6B5F52">Legend: gray = off · yellow = pending Sync · green = synced. Mockup only; no app code changed.</text>
+  <text x="1152" y="742" font-family="Inter, Arial, sans-serif" font-size="12" text-anchor="end" fill="#9A8F80">Review board</text>
+</svg>

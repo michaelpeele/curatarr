@@ -1,5 +1,78 @@
 # Curatarr — Progress
 
+## UAT UI follow-ups — logged 2026-11-20
+
+- [ ] **Rule page Sync button.** Add a Sync control next to the `Library` dropdown on
+      `Curatarr.Web/src/components/RulesPage.tsx`. Behaviour must match the library-page
+      toolbar in `BottomBar.tsx`: call `onReconcile`, disable while syncing, and show the
+      same success/error toast. **Logged only; no app code changed in this pass.**
+- [x] **Hide/add pending visibility.** Shipped board `13` in
+      `Curatarr.Web/src/components/PosterGrid.tsx`: gold badge on pending action buttons,
+      bottom `ADD/HIDE/UNHIDE PENDING SYNC` strip, gold border with soft glow, grayscale hide
+      poster, and `brightness(1.25)` add poster. Gray/yellow/green state semantics and every
+      `title`/`aria-label` string are unchanged. Sandbox gate passed (`sandbox-only` at
+      `2026-11-20T15:16:16Z`); browser check verified pending add/hide cards and unchanged
+      cards via computed styles, with zero console errors. `prod-only` passed at
+      `2026-11-20T15:19:20Z`. Prod serves `index-XLFp5nEr.js` and `index-fENfh4zq.css`.
+      Public review boards remain at `https://curatarr.tail0307d.ts.net/mockups/`
+      (unauthenticated). Tailscale/Funnel config untouched. Bugs #7/#8 unchanged.
+- [x] **Local-only v1.1 release cutover.** Retagged local images to
+      `ghcr.io/michaelpeele/curatarr-{api,web}:1.1.0` with no registry push and no git tag.
+      `state/cutover/blue.env` set to `1.1.0`; standby blue deployed at `16:02:02Z` and smoke
+      passed at `16:02:24Z` (`integrity_check=ok`, users=2, libraries=4, source items=82490).
+      Approved flip completed `16:04:58Z`: active blue now serves `index-XLFp5nEr.js`, green
+      remains `1.0.0` standby. Public Tailscale root serves the new bundle with all board-13
+      markers; public mockups still return 200. No Tailscale/Funnel/Caddy source config edits.
+      Bugs #7/#8/#9 remain logged only.
+- [x] **Public review route.** Mockups copied to `Curatarr.Web/public/mockups/` so Vite
+      ships them at `/mockups/`. `Curatarr.Web/nginx.conf` redirects `/mockups` to
+      `/mockups/`. `configs/Caddyfile.template` adds a narrow `/mockups/*` proxy to
+      `127.0.0.1:5173` inside the primary Funnel domain; root and standby routes unchanged.
+      Stale `state/cutover/Caddyfile.template` synced and edge reloaded. Sandbox checks
+      and `scripts/promote.sh --sandbox-only` passed; `scripts/promote.sh --prod-only`
+      promoted the unchanged images. Prod bundle hashes matched build output
+      (`index-UEE7VSba.js`, `index-fENfh4zq.css`). Public Funnel checks passed: gallery
+      HTML, PNG, SVG HTTP 200; `/mockups` 301; root app still `<title>Curatarr</title>`.
+      Tailscale serve/Funnel config untouched.
+- [x] **Grayscale review board shipped.** Board 09 SVG/PNG added to
+      `.project_documents/mockups/` and `Curatarr.Web/public/mockups/`. Sandbox gate and
+      browser check passed; `scripts/promote.sh --prod-only` passed at
+      `2026-11-20T13:40:18Z`. JS/CSS bundle hashes unchanged
+      (`index-UEE7VSba.js`, `index-fENfh4zq.css`). Public checks with `v=20261120c`
+      returned HTTP 200 for gallery, `grayscale.svg`, and `screenshots/grayscale.png`;
+      root app unchanged. Tailscale config untouched.
+- [x] **Combined review boards 10–13 shipped.** Boards `combo10`–`combo13` SVG/PNG added
+      to `.project_documents/mockups/` and `Curatarr.Web/public/mockups/`. They combine
+      option 02 badge, option 06 status strip, option 03 border, and option 09 gray/bright
+      posters. Only the add-to-library poster brightness changes (`+10%` / `+15%` /
+      `+20%` / `+25%`); gray hide poster and gold treatments stay fixed. Sandbox gate,
+      route checks, and browser check passed. `scripts/promote.sh --prod-only` passed at
+      `2026-11-20T14:49:12Z`. JS/CSS bundle hashes unchanged
+      (`index-UEE7VSba.js`, `index-fENfh4zq.css`). Public checks with `v=20261120d`
+      returned HTTP 200 for the gallery and all eight combo SVG/PNG assets; root app
+      unchanged. Tailscale config untouched.
+- [ ] **Search input debounce — logged, not implemented.** Second UAT user reported
+      `there needs to be a delay on search each letter type covers page with loading`.
+      First UAT user also reported instant search on each keystroke. `ROADMAP.md` Bugs
+      #7 and #8 are marked NEXT UP. Recommendation: 300 ms debounce, 400–500 ms only if
+      the loading overlay still flickers; cancel stale requests and avoid full-page
+      loading per keystroke. No source code changed in this pass.
+- [ ] **Double hide removes card before Sync — logged, not analyzed.** Repro: "if I click hide
+      twice it hides from the page without clicking sync, I have to click sync for the title to
+      reappear." Added to `ROADMAP.md` Bugs #9. No analysis or source change in this pass.
+- [ ] **Bug report button — mockups published for approval.** Documented placement, page selector,
+      free-text field, screenshot feasibility, and open decisions in
+      [RESEARCH-bug-report-button.md](RESEARCH-bug-report-button.md). Recommendation: global
+      top-right header row with automatic page-content capture and a text-only fallback.
+      Approved 2026-11-20: global top-right header row and automatic page-content capture.
+      Static boards and PNG previews: [mockups/bug-report/index.html](mockups/bug-report/index.html).
+      Published 2026-11-20T15:33:53Z at `https://curatarr.tail0307d.ts.net/mockups/bug-report/index.html`;
+      gallery and PNGs verified live. README wording re-promoted 2026-11-20T15:38:54Z.
+      No app code changed in this pass.
+- Review note: no pre-existing markdown file in `.project_documents/` contained `UAT`;
+      these items are logged directly here. Existing `ROADMAP.md` edit left untouched.
+      No source change for rule-page Sync or icon state.
+
 ## ✅ Group D / D4 — step 7 production cutover (done 2026-11-19)
 
 - [x] Docs-first status set in `PLAN-deployment-operations-hardening.md`, this

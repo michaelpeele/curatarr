@@ -110,6 +110,97 @@ function LazyMount({ children, reserveActions = true }: { children: ReactNode; r
 
 const PENDING_YELLOW = "#d4a017";
 
+// Board 13 (combo13.svg) pending-Sync treatments. Gold is the pending colour
+// family, so the legend mapping stays: gray = off, yellow/gold = pending Sync,
+// green = synced. The badge changes the button frame only, not that mapping.
+const BADGE_GOLD = "#d4af37";
+const BADGE_BORDER_GOLD = "#b8860b";
+const BADGE_ICON_GOLD = "#f5e6c4";
+const FRAME_GLOW = "0 0 0 4px rgba(232, 199, 102, 0.28)";
+const STRIP_BG = "rgba(43, 33, 26, 0.92)";
+const STRIP_TEXT = "#f5e6c4";
+
+type PendingAction = "add" | "hide" | "unhide" | null;
+
+function pendingAction(
+  markState: MarkState,
+  hiddenState: HiddenState,
+  inHiddenView: boolean
+): PendingAction {
+  if (markState === "pending") return "add";
+  if (hiddenState === "pending") return inHiddenView ? "unhide" : "hide";
+  return null;
+}
+
+function frameStyle(
+  selected: boolean,
+  markState: MarkState,
+  pending: PendingAction
+): Pick<CSSProperties, "border" | "boxShadow"> {
+  if (selected) {
+    return {
+      border: "2px solid var(--color-primary, #3b82f6)",
+      boxShadow: "0 0 0 2px var(--color-primary, #3b82f6)",
+    };
+  }
+  if (pending) {
+    return { border: `2px solid ${BADGE_BORDER_GOLD}`, boxShadow: FRAME_GLOW };
+  }
+  if (markState === "synced") {
+    return { border: "2px solid var(--color-success)", boxShadow: undefined };
+  }
+  return { border: "2px solid var(--border-strong)", boxShadow: undefined };
+}
+
+function posterFilter(markState: MarkState, hiddenState: HiddenState): CSSProperties["filter"] {
+  // Hide/Unhide requests keep the poster hidden until Sync; add requests get
+  // the +25% brightness from board 13.
+  if (hiddenState !== "visible") return "grayscale(1)";
+  if (markState === "pending") return "brightness(1.25)";
+  return undefined;
+}
+
+function PendingStrip({ action }: { action: Exclude<PendingAction, null> }) {
+  const text =
+    action === "add"
+      ? "ADD PENDING SYNC"
+      : action === "hide"
+        ? "HIDE PENDING SYNC"
+        : "UNHIDE PENDING SYNC";
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: "12%",
+        minHeight: "30px",
+        display: "flex",
+        alignItems: "center",
+        padding: "0 12px",
+        background: STRIP_BG,
+        borderLeft: `4px solid ${BADGE_GOLD}`,
+        pointerEvents: "none",
+        zIndex: 1,
+      }}
+    >
+      <span
+        style={{
+          color: STRIP_TEXT,
+          fontFamily: "var(--font-body)",
+          fontSize: "11px",
+          fontWeight: 600,
+          letterSpacing: "1px",
+          lineHeight: 1,
+        }}
+      >
+        {text}
+      </span>
+    </div>
+  );
+}
+
 // Client-side mirror of the engine's TitleQueryParser, used to prefill the
 // Match modal from a show title / dotted release filename. Kept deliberately
 // small and dependency-free; the server owns the canonical implementation.
@@ -338,15 +429,15 @@ function CardActions({
 
   // Each button only dims while ITS OWN request is in flight, so hiding an
   // item doesn't make its Mark icon look disabled (and vice versa).
-  const iconButtonStyle = (busy: boolean): CSSProperties => ({
+  const iconButtonStyle = (busy: boolean, badge: boolean): CSSProperties => ({
     width: "28px",
     height: "26px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     borderRadius: "var(--radius)",
-    border: "1px solid var(--border)",
-    background: "transparent",
+    border: badge ? `1px solid ${BADGE_BORDER_GOLD}` : "1px solid var(--border)",
+    background: badge ? BADGE_GOLD : "transparent",
     cursor: busy ? "default" : "pointer",
     opacity: busy ? 0.6 : 1,
     padding: 0,
@@ -361,13 +452,13 @@ function CardActions({
         disabled={approving}
         title={markLabel}
         aria-label={markLabel}
-        style={iconButtonStyle(approving)}
+        style={iconButtonStyle(approving, markState === "pending")}
       >
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
           <path
             d="M20 6 9 17l-5-5"
             fill="none"
-            stroke={markColor}
+            stroke={markState === "pending" ? BADGE_ICON_GOLD : markColor}
             strokeWidth="2.8"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -381,18 +472,25 @@ function CardActions({
         disabled={hiding}
         title={eyeLabel}
         aria-label={eyeLabel}
-        style={iconButtonStyle(hiding)}
+        style={iconButtonStyle(hiding, hiddenState === "pending")}
       >
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path
             d="M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12Z"
             fill="none"
-            stroke={eyeColor}
+            stroke={hiddenState === "pending" ? BADGE_ICON_GOLD : eyeColor}
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <circle cx="12" cy="12" r="3" fill="none" stroke={eyeColor} strokeWidth="2" />
+          <circle
+            cx="12"
+            cy="12"
+            r="3"
+            fill="none"
+            stroke={hiddenState === "pending" ? BADGE_ICON_GOLD : eyeColor}
+            strokeWidth="2"
+          />
           {hidden && inHiddenView && (
             <>
               <circle cx="12" cy="12" r="9.5" fill="none" stroke="var(--color-danger)" strokeWidth="1.8" />
@@ -2624,13 +2722,12 @@ function PosterCard({
       : `${item.showTitle ?? "Untitled"} S${String(item.seasonNumber ?? 0).padStart(2, "0")}E${String(
           item.episodeNumber ?? 0
         ).padStart(2, "0")}`) + qualitySuffixText;
+  const pending = pendingAction(markState, hiddenState, inHiddenView);
 
   return (
     <div
       style={{
-        border: selected
-          ? "2px solid var(--color-primary, #3b82f6)"
-          : `2px solid ${markState === "synced" ? "var(--color-success)" : markState === "pending" ? PENDING_YELLOW : "var(--border-strong)"}`,
+        ...frameStyle(selected, markState, pending),
         borderRadius: "var(--radius-card)",
         overflow: "hidden",
         background: "var(--surface-card)",
@@ -2640,7 +2737,6 @@ function PosterCard({
         minWidth: 0,
         width: "100%",
         height: "100%",
-        boxShadow: selected ? "0 0 0 2px var(--color-primary, #3b82f6)" : undefined,
       }}
     >
       {selectionMode && <SelectionCheckbox selected={selected} onToggle={onToggleSelect} />}
@@ -2659,6 +2755,8 @@ function PosterCard({
           alignItems: "center",
           justifyContent: "center",
           cursor: "pointer",
+          position: "relative",
+          overflow: "hidden",
         }}
       >
         {item.posterUrl ? (
@@ -2668,13 +2766,19 @@ function PosterCard({
             loading="lazy"
             decoding="async"
             draggable={false}
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              filter: posterFilter(markState, hiddenState),
+            }}
           />
         ) : (
           <span style={{ fontSize: "12px", color: "var(--text-muted)", fontFamily: "var(--font-body)" }}>
             No poster
           </span>
         )}
+        {pending && <PendingStrip action={pending} />}
       </div>
       <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: "4px", flex: 1 }}>
         <p
@@ -2758,6 +2862,7 @@ function ShowCard({
     group.latestSeason != null && group.latestEpisode != null
       ? `S${String(group.latestSeason).padStart(2, "0")}E${String(group.latestEpisode).padStart(2, "0")}`
       : null;
+  const pending = pendingAction(markState, hiddenState, inHiddenView);
 
   const metaStyle: React.CSSProperties = {
     fontFamily: "var(--font-body)",
@@ -2770,9 +2875,7 @@ function ShowCard({
   return (
     <div
       style={{
-        border: selected
-          ? "2px solid var(--color-primary, #3b82f6)"
-          : `2px solid ${markState === "synced" ? "var(--color-success)" : markState === "pending" ? PENDING_YELLOW : "var(--border-strong)"}`,
+        ...frameStyle(selected, markState, pending),
         borderRadius: "var(--radius-card)",
         overflow: "hidden",
         background: "var(--surface-card)",
@@ -2782,7 +2885,6 @@ function ShowCard({
         minWidth: 0,
         width: "100%",
         height: "100%",
-        boxShadow: selected ? "0 0 0 2px var(--color-primary, #3b82f6)" : undefined,
       }}
     >
       {selectionMode && <SelectionCheckbox selected={selected} onToggle={onToggleSelect} />}
@@ -2834,6 +2936,8 @@ function ShowCard({
           alignItems: "center",
           justifyContent: "center",
           cursor: "pointer",
+          position: "relative",
+          overflow: "hidden",
         }}
       >
         {group.posterUrl ? (
@@ -2843,13 +2947,19 @@ function ShowCard({
             loading="lazy"
             decoding="async"
             draggable={false}
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              filter: posterFilter(markState, hiddenState),
+            }}
           />
         ) : (
           <span style={{ fontSize: "12px", color: "var(--text-muted)", fontFamily: "var(--font-body)" }}>
             No poster
           </span>
         )}
+        {pending && <PendingStrip action={pending} />}
       </div>
       <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: "4px", flex: 1 }}>
         <p

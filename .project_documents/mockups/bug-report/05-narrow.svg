@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+  <rect width="1200" height="760" fill="#F7EFDD"/>
+  <text x="48" y="52" font-family="Playfair Display, Georgia, serif" font-size="26" fill="#2B211A">Curatarr — bug report button</text>
+  <text x="48" y="80" font-size="13" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Placement A · narrow viewport · panel stays inside the screen</text>
+  <rect x="1000" y="30" width="152" height="28" rx="14" fill="#2B211A"/>
+  <text x="1076" y="49" font-size="11" letter-spacing="1" text-anchor="middle" fill="#F5E6C4" font-family="Inter, Arial, sans-serif">APPROVAL CANDIDATE</text>
+  <text x="48" y="112" font-size="13" font-weight="600" fill="#B8860B" font-family="Inter, Arial, sans-serif">05 — Narrow viewport</text>
+    <rect x="410" y="122" width="380" height="548" rx="16" fill="#FFFFFF" stroke="#DCD3C2" stroke-width="2"/>
+    <rect x="420" y="132" width="360" height="528" rx="10" fill="#F7EFDD" stroke="#DCD3C2"/>
+    <rect x="420" y="132" width="48" height="528" fill="#FFFFFF"/>
+    <line x1="468" y1="132" x2="468" y2="660" stroke="#DCD3C2"/>
+    <rect x="432" y="146" width="24" height="24" rx="6" fill="#D4AF37"/>
+    <text x="444" y="208" font-size="12" fill="#B8860B" text-anchor="middle" font-family="Inter, Arial, sans-serif">L</text>
+    <text x="444" y="256" font-size="12" fill="#B8860B" text-anchor="middle" font-family="Inter, Arial, sans-serif">C</text>
+    <text x="444" y="304" font-size="12" fill="#B8860B" text-anchor="middle" font-family="Inter, Arial, sans-serif">A</text>
+    <text x="444" y="352" font-size="12" fill="#B8860B" text-anchor="middle" font-family="Inter, Arial, sans-serif">S</text>
+    <rect x="468" y="132" width="312" height="48" fill="#FFFFFF"/>
+    <line x1="468" y1="180" x2="780" y2="180" stroke="#DCD3C2"/>
+    <text x="486" y="162" font-family="Playfair Display, Georgia, serif" font-size="15" fill="#2B211A">Library</text>
+    <rect x="736" y="139" width="34" height="34" rx="7" fill="#D4AF37" stroke="#B8860B" stroke-width="1"/>
+    <g transform="translate(741,144)" shape-rendering="crispEdges">
+    <rect x="6" y="1" width="4" height="2" fill="#F5E6C4"/>
+    <rect x="14" y="1" width="4" height="2" fill="#F5E6C4"/>
+    <rect x="8" y="3" width="2" height="3" fill="#2B211A"/>
+    <rect x="14" y="3" width="2" height="3" fill="#2B211A"/>
+    <rect x="6" y="6" width="12" height="4" fill="#2B211A"/>
+    <rect x="8" y="7" width="2" height="2" fill="#F5E6C4"/>
+    <rect x="14" y="7" width="2" height="2" fill="#F5E6C4"/>
+    <rect x="8" y="10" width="8" height="5" fill="#2B211A"/>
+    <rect x="7" y="15" width="10" height="5" fill="#F5E6C4"/>
+    <rect x="8" y="17" width="8" height="1" fill="#2B211A" opacity="0.35"/>
+    <rect x="8" y="19" width="8" height="1" fill="#2B211A" opacity="0.35"/>
+    <rect x="4" y="8" width="3" height="2" fill="#2B211A"/>
+    <rect x="17" y="8" width="3" height="2" fill="#2B211A"/>
+    <rect x="3" y="12" width="4" height="2" fill="#2B211A"/>
+    <rect x="17" y="12" width="4" height="2" fill="#2B211A"/>
+    <rect x="4" y="16" width="3" height="2" fill="#2B211A"/>
+    <rect x="17" y="16" width="3" height="2" fill="#2B211A"/>
+  </g>
+    <rect x="480" y="192" width="288" height="424" rx="8" fill="none" stroke="#B8860B" stroke-width="2" stroke-dasharray="7 5" opacity="0.8"/>
+    <text x="490" y="208" font-size="10" fill="#B8860B" font-family="Inter, Arial, sans-serif">main#app-content</text>
+    <g>
+      <rect x="490" y="222" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="496" y="228" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="556" cy="288" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="498" y="367" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">12 Angry Men</text>
+      <rect x="498" y="376" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="530" y="376" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="632" y="222" width="132" height="176" rx="8" fill="#FFFFFF" stroke="#DCD3C2"/>
+      <rect x="638" y="228" width="120" height="120" rx="4" fill="#2B211A"/>
+      <circle cx="698" cy="288" r="28" fill="#D4AF37" opacity="0.16"/>
+      <text x="640" y="367" font-family="Playfair Display, Georgia, serif" font-size="12" fill="#2B211A">12 Days</text>
+      <rect x="640" y="376" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+      <rect x="672" y="376" width="28" height="14" rx="4" fill="none" stroke="#DCD3C2"/>
+    </g>
+    <g>
+      <rect x="488" y="316" width="278" height="330" rx="10" fill="#FFFFFF" stroke="#B8860B" stroke-width="2"/>
+      <rect x="488" y="316" width="278" height="34" rx="9" fill="#D4AF37"/>
+      <text x="502" y="338" font-family="Playfair Display, Georgia, serif" font-size="16" fill="#2B211A">Report a bug</text>
+    <text x="502" y="373" font-size="11" font-weight="600" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Page</text>
+    <rect x="502" y="381" width="250" height="30" rx="6" fill="#F7EFDD" stroke="#DCD3C2"/>
+    <text x="512" y="401" font-size="12" fill="#2B211A" font-family="Inter, Arial, sans-serif">Library</text>
+    <path d="M734 393 l5 5 5-5" fill="none" stroke="#6B5F52" stroke-width="1.6"/>
+    <text x="502" y="432" font-size="11" font-weight="600" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Details</text>
+    <rect x="502" y="440" width="250" height="70" rx="6" fill="#F7EFDD" stroke="#DCD3C2"/>
+    <text x="512" y="464" font-size="12" fill="#9A8F80" font-family="Inter, Arial, sans-serif">Describe what happened…</text>
+    <rect x="502" y="526" width="14" height="14" rx="3" fill="#D4AF37" stroke="#B8860B"/>
+    <path d="M505 533 l3 3 5-6" fill="none" stroke="#2B211A" stroke-width="2"/>
+    <text x="524" y="538" font-size="12" fill="#2B211A" font-family="Inter, Arial, sans-serif">Include screenshot</text>
+    <rect x="502" y="598" width="104" height="32" rx="7" fill="none" stroke="#DCD3C2"/>
+    <text x="554" y="619" font-size="12" fill="#6B5F52" text-anchor="middle" font-family="Inter, Arial, sans-serif">Cancel</text>
+    <rect x="612" y="598" width="140" height="32" rx="7" fill="#D4AF37"/>
+    <text x="682" y="619" font-size="12" font-weight="600" fill="#2B211A" text-anchor="middle" font-family="Inter, Arial, sans-serif">Send report</text>
+    </g>
+    <line x1="468" y1="616" x2="780" y2="616" stroke="#DCD3C2"/>
+    <text x="486" y="642" font-size="11" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Library  ·  Scan / Sync / Schedule</text>
+
+  <line x1="48" y1="690" x2="1152" y2="690" stroke="#DCD3C2"/>
+  <text x="48" y="714" font-size="12" fill="#6B5F52" font-family="Inter, Arial, sans-serif">Narrow viewport: panel anchors under the header and fits the content column.</text>
+  <text x="1152" y="714" font-size="12" text-anchor="end" fill="#9A8F80" font-family="Inter, Arial, sans-serif">Review board</text>
+</svg>
