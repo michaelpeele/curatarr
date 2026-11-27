@@ -1,7 +1,12 @@
 # Curatarr — Pending Tests
 
-> **Note:** There is no formal test suite yet. Coverage is ad-hoc via shell scripts
-> (`test-api.sh`, `test-membership.sh`, `test-scan-pipeline.sh`) and manual browser testing.
+> **How tests are run and updated:** [`TESTING.md`](./TESTING.md) is canonical. This file is the
+> remaining-gap inventory only.
+
+> **Note:** Coverage today is the `Curatarr.Tests` xUnit project plus shell suites
+> (`test-api.sh`, `test-membership.sh`, `test-scan-pipeline.sh`, `test-schedules.sh`) and manual
+> browser testing. The gaps below are scheduled as single-shot tasks in [`../plan.md`](../plan.md)
+> (`sprint:tests`, context in `PLAN-looparr-tests.md`).
 
 ## ✅ High Priority — COMPLETED (2026-09-07)
 

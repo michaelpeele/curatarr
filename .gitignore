@@ -40,3 +40,6 @@ toolbar-snap.yml
 
 # D4 edge proxy generated state
 state/
+
+# looparr runtime handoffs and sprint worktrees
+.looparr/

@@ -2,6 +2,11 @@
 
 Source of truth: `.project_documents/ROADMAP.md`, unchecked items only. Completed items are excluded. Where the roadmap has duplicate or stale wording, the note below says how it was treated.
 
+> **Execution queue:** the remaining items below are converted into single-shot tasks in
+> [`../plan.md`](../plan.md) (looparr format, grouped into sprints with per-task context docs named
+> `PLAN-looparr-<sprint>.md`). This file remains the grouping rationale and history; when the two
+> disagree, `plan.md` plus `ROADMAP.md` win.
+
 Order follows `/home/michaelpeele/ai-projects/workflow.md` where a mandated batch exists, then dependency/area grouping.
 
 ## Closed duplicates / stale references
