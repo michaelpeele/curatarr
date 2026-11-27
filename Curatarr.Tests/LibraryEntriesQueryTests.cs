@@ -27,6 +27,28 @@ public class LibraryEntriesQueryTests
         LibraryEntriesQuery.Build(rows, spec, annotations);
 
     [Fact]
+    public void Sort_ignores_leading_article_but_letter_offsets_use_display_title()
+    {
+        var rows = new List<GridRow>
+        {
+            new GridRow { Id = "m003", MediaType = "Movie", Title = "Zebra" },
+            new GridRow { Id = "m001", MediaType = "Movie", Title = "The Apple" },
+            new GridRow { Id = "m002", MediaType = "Movie", Title = "Banana" },
+            new GridRow { Id = "m004", MediaType = "Movie", Title = "The Cat in the Hat" },
+        };
+
+        var page = Build(rows, new LibraryGridQuerySpec { Limit = 60 });
+
+        Assert.Equal(new[] { "The Apple", "Banana", "The Cat in the Hat", "Zebra" },
+            page.Entries.Select(e => e.Title).ToArray());
+        Assert.Equal(0, page.LetterOffsets["A"]);
+        Assert.Equal(1, page.LetterOffsets["B"]);
+        Assert.Equal(2, page.LetterOffsets["C"]);
+        Assert.Equal(3, page.LetterOffsets["Z"]);
+        Assert.False(page.LetterOffsets.ContainsKey("T"));
+    }
+
+    [Fact]
     public void Limit_defaults_to_60_and_clamps_to_1_through_200()
     {
         Assert.Equal(GridPaging.DefaultLimit, GridPaging.ClampLimit(null));

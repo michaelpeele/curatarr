@@ -55,6 +55,7 @@ export interface LibraryEntriesPage {
   hasMore: boolean;
   mediaType: MediaKind | null;
   entries: LibraryEntry[];
+  letterOffsets: Record<string, number>;
 }
 
 export interface LibraryFacets {
@@ -464,9 +465,10 @@ export const api = {
 
   me: () => request<Me>("/api/me"),
 
-  listSourceItems: (libraryId?: string | null) =>
+  listSourceItems: (libraryId?: string | null, signal?: AbortSignal) =>
     request<SourceItem[]>(
-      libraryId ? `/api/source-items?libraryId=${encodeURIComponent(libraryId)}` : "/api/source-items"
+      libraryId ? `/api/source-items?libraryId=${encodeURIComponent(libraryId)}` : "/api/source-items",
+      { signal }
     ),
 
   // Admin-only match tooling (Sprint 5 #5).
@@ -485,7 +487,7 @@ export const api = {
 
   // Paged library grid (VITE_LIBRARY_PAGING). Uses the same request helper so
   // 401 handling and {error} messages stay identical to the legacy endpoint.
-  listLibraryEntries: (params: LibraryEntriesParams) => {
+  listLibraryEntries: (params: LibraryEntriesParams, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     addQueryParam(qs, "libraryId", params.libraryId);
     addQueryParam(qs, "mediaType", params.mediaType);
@@ -503,7 +505,7 @@ export const api = {
     if (params.unmatched) addQueryParam(qs, "unmatched", "true");
     addQueryParam(qs, "offset", params.offset);
     addQueryParam(qs, "limit", params.limit);
-    return request<LibraryEntriesPage>(`/api/library-entries?${qs.toString()}`);
+    return request<LibraryEntriesPage>(`/api/library-entries?${qs.toString()}`, { signal });
   },
 
   listLibraryFacets: (params: LibraryFacetsParams = {}) => {

@@ -77,6 +77,53 @@ public class GridFilterTests
     }
 
     [Fact]
+    public void Leading_articles_move_to_the_end()
+    {
+        Assert.Equal("Cat in the hat, the", GridFilters.NormalizeLeadingArticle("The cat in the hat"));
+        Assert.Equal("Title, a", GridFilters.NormalizeLeadingArticle("A Title"));
+        Assert.Equal("Example, an", GridFilters.NormalizeLeadingArticle("An Example"));
+        Assert.Equal("Cinderella", GridFilters.NormalizeLeadingArticle("Cinderella"));
+        Assert.Null(GridFilters.NormalizeLeadingArticle(null));
+    }
+
+    [Fact]
+    public void Display_title_moves_article_with_capital_article()
+    {
+        Assert.Equal("Cat in the hat, The", GridFilters.DisplayTitle("The cat in the hat"));
+        Assert.Equal("Title, A", GridFilters.DisplayTitle("A Title"));
+        Assert.Equal("Example, An", GridFilters.DisplayTitle("An Example"));
+        Assert.Equal("Cinderella", GridFilters.DisplayTitle("Cinderella"));
+        Assert.Null(GridFilters.DisplayTitle(null));
+        Assert.Equal("   ", GridFilters.DisplayTitle("   "));
+    }
+
+    [Fact]
+    public void FirstLetter_uses_display_title_for_article_titles()
+    {
+        Assert.Equal("C", GridFilters.FirstLetter(GridFilters.DisplayTitle("The Cat in the hat")));
+        Assert.Equal("C", GridFilters.FirstLetter(GridFilters.DisplayTitle("Cinderella")));
+    }
+
+    [Fact]
+    public void Normalized_article_haystack_still_matches_substring_tokens()
+    {
+        var normalized = GridFilters.NormalizeLeadingArticle("The cat In the Hat");
+        Assert.Equal("Cat In the Hat, the", normalized);
+        Assert.True(GridFilters.MatchesTokens(normalized, new[] { "cat" }));
+    }
+
+    [Fact]
+    public void Sort_title_drops_leading_article_for_ordering()
+    {
+        Assert.Equal("Cat in the hat", GridFilters.SortTitle("The cat in the hat"));
+        Assert.Equal("Title", GridFilters.SortTitle("A Title"));
+        Assert.Equal("Example", GridFilters.SortTitle("An Example"));
+        Assert.Equal("Cinderella", GridFilters.SortTitle("Cinderella"));
+        Assert.Equal("Title", GridFilters.SortTitle("  A Title  "));
+        Assert.Null(GridFilters.SortTitle(null));
+    }
+
+    [Fact]
     public void First_letter_buckets_non_letters_as_hash()
     {
         Assert.Equal("#", GridFilters.FirstLetter("10 Lives"));

@@ -75,6 +75,7 @@ public sealed class LibraryEntriesPageDto
     public bool HasMore { get; set; }
     public string? MediaType { get; set; }
     public IReadOnlyList<LibraryEntryDto> Entries { get; set; } = Array.Empty<LibraryEntryDto>();
+    public IReadOnlyDictionary<string, int> LetterOffsets { get; set; } = new Dictionary<string, int>();
 }
 
 public sealed class LibraryFacetsDto

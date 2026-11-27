@@ -72,7 +72,7 @@ public static class LibraryEntriesQuery
                 },
                 Title = title,
                 SortKey = row.Id,
-                Haystack = string.Join(" ", title, row.Director ?? "", row.Cast ?? ""),
+                Haystack = string.Join(" ", title, row.Director ?? "", row.Cast ?? "", GridFilters.NormalizeLeadingArticle(title) ?? title),
                 Ids = new[] { row.Id },
             });
         }
@@ -108,14 +108,14 @@ public static class LibraryEntriesQuery
                 },
                 Title = group.Title,
                 SortKey = group.Key,
-                Haystack = string.Join(" ", group.Title, group.Creators ?? "", group.Cast ?? ""),
+                Haystack = string.Join(" ", group.Title, group.Creators ?? "", group.Cast ?? "", GridFilters.NormalizeLeadingArticle(group.Title) ?? group.Title),
                 Ids = ids,
             });
         }
 
         var filtered = candidates
             .Where(c => GridFilters.MatchesTokens(c.Haystack, tokens))
-            .Where(c => letter is null || GridFilters.FirstLetter(c.Title) == letter)
+            .Where(c => letter is null || GridFilters.FirstLetter(GridFilters.DisplayTitle(c.Title)) == letter)
             .ToList();
 
         // Annotations are decided once per group: approved when ANY episode is
@@ -150,9 +150,17 @@ public static class LibraryEntriesQuery
 
         visible.Sort((a, b) =>
         {
-            var byTitle = string.Compare(a.Title, b.Title, StringComparison.OrdinalIgnoreCase);
+            var byTitle = string.Compare(
+                GridFilters.SortTitle(a.Title), GridFilters.SortTitle(b.Title), StringComparison.OrdinalIgnoreCase);
             return byTitle != 0 ? byTitle : string.Compare(a.SortKey, b.SortKey, StringComparison.Ordinal);
         });
+
+        var letterOffsets = new Dictionary<string, int>();
+        for (var index = 0; index < visible.Count; index++)
+        {
+            var bucket = GridFilters.FirstLetter(GridFilters.DisplayTitle(visible[index].Title));
+            if (!letterOffsets.ContainsKey(bucket)) letterOffsets[bucket] = index;
+        }
 
         var total = visible.Count;
         var page = GridPaging.Page(visible, offset, limit);
@@ -164,6 +172,7 @@ public static class LibraryEntriesQuery
             HasMore = GridPaging.HasMore(offset, page.Count, total),
             MediaType = spec.MediaType,
             Entries = page.Select(c => c.Entry).ToList(),
+            LetterOffsets = letterOffsets,
         };
     }
 }

@@ -57,9 +57,61 @@
       #7 and #8 are marked NEXT UP. Recommendation: 300 ms debounce, 400–500 ms only if
       the loading overlay still flickers; cancel stale requests and avoid full-page
       loading per keystroke. No source code changed in this pass.
-- [ ] **Double hide removes card before Sync — logged, not analyzed.** Repro: "if I click hide
-      twice it hides from the page without clicking sync, I have to click sync for the title to
-      reappear." Added to `ROADMAP.md` Bugs #9. No analysis or source change in this pass.
+- [x] **Double hide removes card before Sync; add-pending stale until refresh — fixed.**
+      Repro: "if I click hide twice it hides from the page without clicking sync, I
+      have to click sync for the title to reappear." Added 2026-11-20: "updates for add to library
+      pending sync don’t appear unless I refresh page. Hide works with #13 update." Fixed in
+      `PosterGrid.tsx`: second pending-hide click now cancels the request without hiding the card;
+      paged Library/Unmarked views use optimistic approval membership. Analysis in
+      [RESEARCH-bug-9.md](RESEARCH-bug-9.md). Sandbox browser check passed with zero console
+      errors. Local prod promoted `16:36:00Z`; public slot flip completed `16:39:32Z` and serves
+      `index-Bwf7dh0Y.js`. Bugs #7/#8 unchanged.
+- [x] **Add-to-library after pending hide removes card — fixed.** Repro: "9 fixed, similar bug,
+      try clicking hide, add to library, confirm prompt. Assett disappears from page." Fixed in
+      `PosterGrid.tsx`: a pending-hide card marked for Library cancels the hide request first, so
+      the card stays visible with `ADD PENDING SYNC`; genuinely hidden cards still confirm.
+      Analysis in [RESEARCH-bug-10.md](RESEARCH-bug-10.md). Sandbox gate passed `16:50:52Z`;
+      browser checks passed for movies, shows, Hidden Movies confirm, and no-refresh filter change
+      with `index-B0vlF4Og.js`. No application console errors. Local images retagged `1.1.2` with
+      no registry push and no git tag. Standby blue deployed `17:06:27Z` and smoke passed
+      `17:06:51Z` (`integrity_check=ok`, users=2, libraries=4, source items=82490). Approved flip
+      completed `17:32:49Z`; active blue serves `1.1.2` and `index-B0vlF4Og.js`, green is `1.1.1`
+      standby. Public URL serves the new bundle and `/mockups/` returns 200. No Tailscale/Funnel/Caddy
+      source config edited. Bugs #7/#8 unchanged.
+- [x] **Add-pending caption missing after refresh / loading hang — fixed.** Repro:
+      "New bug when I hit add to library add to library bottom caption overlay doesn’t appear
+      when I refresh the page. Sometimes it gets stuck on loading screen after this." Fixed
+      `fetchPage` in `PosterGrid.tsx` so only the latest request clears loading flags and appends
+      coalesce. Sandbox gate passed `2026-11-20T17:51:40Z`; new bundle `index-Dw2PApIs.js`.
+      Manual browser checks: fresh approve on `20 Feet from Stardom (2013)` POST 200; caption
+      immediate; hard reload served new bundle and kept visible caption; throttled overlapping
+      `/api/library-entries` and three load-more pages showed no stuck loading. No application
+      console errors. Prod-only deployment and smoke passed `2026-11-20T17:56:33Z`. Bugs #7/#8
+      unchanged.
+- [x] **Add-to-library turns green immediately when browser clock is behind server — fixed.**
+      Repro: "clicking add to library shows green as if already in library. Refresh page, then
+      show caption. Hide works correctly". `handleApprove`/`handleApproveShow` in
+      `PosterGrid.tsx` patched `approvedAt: new Date().toISOString()`; when the browser clock
+      was behind `VirtualLibrary.LastReconciledAt`, `reconcileStatus` returned `synced`, so the
+      card went green and the caption stayed hidden until refresh. Both optimistic patches now
+      set `approvedAt: null`, so the card stays pending until the server refetch supplies the
+      real stamp. Sandbox gate passed `2026-11-20T18:21:28Z`; new bundle `index-m3f3jh_W.js`
+      (previous `index-Dw2PApIs.js`). Manual browser checks used a fake clock
+      `2026-11-20T17:40:00.000Z`, behind `lastReconciledAt 2026-11-20T18:21:39.6367316`:
+      `21 (2008)` went from unmarked/no caption to gold pending frame and `ADD PENDING SYNC`
+      span (`display:block`, `visibility:visible`, `opacity:1`), with no green synced state.
+      Hard reload kept the caption and showed no `Loading library…`. Normal-clock check on
+      `21 & Over (2013)` behaved the same. Show-card path unavailable: admin has only one
+      Movie library. Regression checks passed: 2500 ms `/api/library-entries` delay produced
+      no stuck loading, and load-more offsets 60/120/180 returned 200. No application console
+      errors in a fresh context; earlier 401/502/405 were external/probe noise. Legacy prod-only
+      deployment and smoke passed `2026-11-20T18:29:47Z`, but Funnel serves the active D4 slot,
+      not legacy `:5173`. Fresh snapshot taken; fixed images tagged locally as `1.1.3` (no registry
+      push). Standby green deployed and smoke-verified; approved flip completed
+      `2026-11-20T18:54:23Z`. Active green slot now serves `index-m3f3jh_W.js` through edge `:5180`
+      and `https://curatarr.tail0307d.ts.net`; blue is standby `1.1.2`. First flip attempt failed
+      on relative `BACKUP_DB` path before routing changed; retry with absolute paths succeeded.
+      No git commit, tag, or push. Bugs #7/#8 unchanged.
 - [ ] **Bug report button — mockups published for approval.** Documented placement, page selector,
       free-text field, screenshot feasibility, and open decisions in
       [RESEARCH-bug-report-button.md](RESEARCH-bug-report-button.md). Recommendation: global
@@ -72,6 +124,130 @@
 - Review note: no pre-existing markdown file in `.project_documents/` contained `UAT`;
       these items are logged directly here. Existing `ROADMAP.md` edit left untouched.
       No source change for rule-page Sync or icon state.
+- [x] **Bugs #7/#8 — search debounce and article-normalized search — fixed and sandbox UAT passed.**
+      Reports: "search fires on every keystroke and the full-page loading screen pops repeatedly";
+      "search behaves like begins-with", `cat` did not find `The cat In the Hat`, and leading
+      articles were not normalized. Root causes: the 250 ms debounce applied only when paging was
+      enabled, the non-paged path filtered raw input on every keystroke, paged search changes
+      cleared visible cards and triggered the initial placeholder, requests were not cancelled,
+      and neither search haystacks nor card text moved leading articles to the end. No begins-with
+      code was found; both paths already used substring token matching. Fixes: `SEARCH_DEBOUNCE_MS`
+      is now 1500 ms for both paths; `effectiveSearchQuery` always uses the debounced value;
+      `clearSearch()` clears input and debounced value together on Clear filters and library/media
+      changes; paged and non-paged requests use `AbortController` plus the existing sequence
+      guard; search-only paged resets keep existing cards and suppress the initial placeholder;
+      leading `The`/`A`/`An` are moved to the end in client and server search haystacks and in
+      displayed card text, while stored titles, sorting, and the letter rail remain original.
+      Sandbox gate passed: `git diff --check` clean; API and web built; TypeScript and Vite passed;
+      new bundle `index-OR4UnJgd.js` differs from `index-m3f3jh_W.js`; sandbox smoke passed;
+      `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` passed. Served sandbox bundle on
+      `:5174` confirmed by cache-bust as `index-OR4UnJgd.js`. Manual DOM checks with Playwright:
+      typing `cat` one character at a time produced one `/api/library-entries?q=cat` request after
+      the debounce window, no `Loading library…` during polling, and correct final results;
+      `The Cat in the Hat` was found and displayed as `Cat in the Hat, the (1971)` and
+      `Cat in the Hat, the (2003)`; `A Charlie Brown Christmas` and `A Good Day to Die Hard`
+      displayed with `, a`; `An American Tail` displayed as `American Tail, an (1986)`. Regression
+      checks passed for add/pending/hide state and hide-cancel, load-more offsets 60 and 120, and
+      a 2500 ms delayed `/api/library-entries` response with no stuck loading. A clean browser
+      context reported zero application console errors; earlier 401/502/405 and `dialog.dismiss`
+      messages were setup/probe noise. Legacy prod deployment passed at 2026-11-20T19:31:49Z with
+      `./scripts/promote.sh --prod-only`; prod smoke was OK and legacy `:5173` served
+      `index-OR4UnJgd.js`. No Funnel routing change. Verified images were tagged locally as
+      `ghcr.io/michaelpeele/curatarr-api:1.1.4` and `ghcr.io/michaelpeele/curatarr-web:1.1.4`
+      with no registry push. Standby blue deployed at 2026-11-20T19:35:35Z with
+      `--deploy-standby`, `output_mode=ro`, active green unchanged; standby smoke passed at
+      2026-11-20T19:35:56Z with API `:15100` OK and DB integrity/count checks passing.
+      Pre-flip standby web `:15173` and standby public `:5181` returned HTTP 200 and served
+      `index-OR4UnJgd.js`. User approved the flip with `Approved`. `./scripts/promote.sh
+      --flip --confirm-cutover` completed at `2026-11-20T19:51:06Z`; active slot is now blue
+      `1.1.4` with `output_mode=rw`, and green is standby `1.1.3` with `output_mode=ro`.
+      Final snapshot restored into `curatarr-blue-data`; DB integrity/count checks matched the
+      backup. Public smoke on `http://localhost:5180` passed. Post-flip checks showed
+      `:5180` and `:15173` serving `index-OR4UnJgd.js`; `:5181` now serves standby green
+      `index-m3f3jh_W.js`. No git commit, git tag, push, registry push, or
+      Tailscale/Funnel/Caddy source config change.
+- [x] **Bugs #7/#8 follow-up — 1250 ms debounce, article-aware sort, Rolodex scroll-only — fixed
+      and sandbox UAT passed.** The previous fix moved leading articles to the end of displayed
+      titles. This follow-up keeps normalized article haystacks for word-anywhere search, strips
+      leading `The`/`A`/`An` only in client and server sort keys, and keeps letter buckets,
+      filtering, and card display on the original title. `The Cat in the Hat` now displays as
+      `The Cat in the Hat (1971)/(2003)` with capital `The`, sorts under `C`, and stays in letter
+      bucket `T`. The paged response now includes `letterOffsets`, computed after filtering,
+      search, view, and sorting, before paging. Rolodex clicks no longer set `letter=`; they
+      scroll to an existing letter anchor or fetch the target page window and then scroll.
+      The paged `Letter: X` chip was removed. `SEARCH_DEBOUNCE_MS` is now 1250 ms.
+      Focused unit tests cover sort-key stripping and letter-offset ordering.
+      Sandbox gate passed: `git diff --check` clean; API and web built; TypeScript and Vite
+      passed; new bundle `index-k4onW4qp.js` differs from `index-OR4UnJgd.js`; sandbox smoke
+      passed; `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` passed. Cache-bust on
+      `:5174` served `assets/index-k4onW4qp.js`. Manual Playwright DOM/computed-style checks
+      (no screenshots) passed: per-character typing produced exactly one
+      `/api/library-entries` request 1251 ms after the final character with zero requests
+      during typing and no `Loading library…` flash; `cat in the hat` found both `The Cat in
+      the Hat` cards with capital `The` and no `, the` display; letter `T` held raw-T titles
+      sorted by stripped keys; clicking Rolodex `T` made no `letter=T` request, showed no
+      `Letter:` chip, and scrolled `#letter-T` into view; hide/cancel and pending add/cancel
+      worked without Sync; load-more offsets advanced `0 → 60 → 120` across 180 unique cards;
+      a 2500 ms delayed `/api/library-entries` response caused no stuck loading and no
+      per-keystroke flash. No real application console or page errors; only the known
+      probe-tool `dialog.dismiss` message appeared. Prod untouched at UAT sign-off.
+      After UAT sign-off, `./scripts/promote.sh --prod-only` passed at
+      `2026-11-20T20:59:24Z`; legacy `:5173` served `index-k4onW4qp.js`. Verified images
+      were tagged locally as `ghcr.io/michaelpeele/curatarr-api:1.1.5` and
+      `ghcr.io/michaelpeele/curatarr-web:1.1.5` with no registry push. Standby green
+      deployed and smoke-passed at `2026-11-20T21:00:22Z`. User approved the flip; after
+      two slow DB-check timeouts, the final `./scripts/promote.sh --flip --confirm-cutover`
+      completed at `2026-11-20T21:27:34Z`. Active slot is green `1.1.5` rw; blue is
+      `1.1.4` ro. `:5180` and green `:15273` serve `index-k4onW4qp.js`; standby `:5181`
+      and blue `:15173` serve `index-OR4UnJgd.js`. Public smoke passed. No git commit,
+      git tag, git push, registry push, or Tailscale/Funnel/Caddy source config change.
+- [x] **Article display and letter-C bucketing — fixed and sandbox UAT passed.** Stored titles
+      stay original. Poster cards and `img[alt]` now show `Cat in the Hat, The (1971)/(2003)`
+      with capital `The`; normalized haystacks remain for word-anywhere search; sort keys still
+      ignore leading `The`/`A`/`An`. Display/bucket titles drive client grouping, the optional
+      server letter filter and `letterOffsets`, so these titles are in letter `C`, not `T`.
+      `SEARCH_DEBOUNCE_MS` remains 1250; Rolodex stays scroll-only with no `letter=`, no letter
+      filter and no `Letter: X` chip. Focused tests cover `GridFilters.DisplayTitle`, display
+      first-letter buckets and `LibraryEntriesQuery` offsets.
+      Sandbox gate passed: `git diff --check` clean; `docker compose build api web` OK;
+      TypeScript and Vite passed; new web bundle `index-Bykxkcrf.js` differs from
+      `index-k4onW4qp.js`; sandbox smoke passed; `BASE=http://localhost:5001 WIZARD_ONLY=1
+      ./test-api.sh` passed. Cache-bust on `:5174` served `assets/index-Bykxkcrf.js`.
+      Manual Playwright DOM/computed-style checks (no screenshots) passed: per-character typing
+      produced zero `/api/library-entries` requests during typing and at 1100 ms, then exactly
+      one at 1800 ms with no `Loading library…` flash; `cat in the hat` showed both cards as
+      `Cat in the Hat, The (1971)/(2003)` under headings C/E/F, never `The Cat in the Hat` or
+      lowercase `, the`, with visible images and sort after `Captain Phillips`; clicking Rolodex
+      `C` made one `offset=300&limit=60` request with no `letter=`, showed no `Letter:` chip and
+      scrolled `#letter-C` into view; load-more advanced to `offset=360&limit=60`; a 2500 ms
+      delayed response showed `Zebra (2001)` with no stuck loading; mark/pending add, cancel,
+      hide/cancel and Sync restore worked without leaving pending state. No real application
+      console or page errors; only known probe-tool `dialog.accept` artifact appeared.
+      Deployment not authorized. Prod untouched: green `1.1.5` rw active, blue `1.1.4` ro
+      standby, `:5180` still serves `index-k4onW4qp.js`. No git commit, git tag, git push,
+      registry push, or Tailscale/Funnel/Caddy source config change.
+- [x] **Article display and letter-C bucketing — promoted and flipped to prod (2026-11-20).**
+      Operator approved prod promotion, flip and Funnel verification, and selected release tag
+      `1.1.6`. Verified images were tagged locally only as
+      `ghcr.io/michaelpeele/curatarr-api:1.1.6` (`ffc8c19f4e37`) and
+      `ghcr.io/michaelpeele/curatarr-web:1.1.6` (`1fc85320ed5e`); no registry push. Final snapshot
+      came from active green `curatarr-green-data` via online SQLite backup: `integrity_check=ok`,
+      `AspNetUsers=2`, `VirtualLibraries=4`, `SourceItems=82490`. Data-protection keys were copied
+      from the same volume. Absolute env overrides used `blue-next.env`, `green.env`, `edge.env`,
+      `Caddyfile.template`, `EDGE_STATE_DIR`, `BACKUP_DB` and `BACKUP_KEYS_DIR` under
+      `/home/michaelpeele/ai-projects/Curatarr/state/cutover/`. `promote.sh --deploy-standby`
+      recreated blue `1.1.6` ro at `23:06:42Z`; `--smoke-standby` passed at `23:07:11Z`;
+      `--flip --confirm-cutover` restored the snapshot into blue, made blue rw, routed to blue,
+      made green ro, and passed public URL smoke at `23:08:05Z`. Active slot is now blue `1.1.6`
+      rw; green is `1.1.5` ro standby.
+      Funnel verification passed without changing Funnel config:
+      `docker exec ts-curatarr tailscale funnel status` shows
+      `https://curatarr.tail0307d.ts.net (Funnel on)` proxying `/` to `http://172.22.0.1:5180`.
+      `https://curatarr.tail0307d.ts.net/api/bootstrapped` and `http://localhost:5180/api/bootstrapped`
+      both returned HTTP 200. Public `/` behind Funnel and `:5180` now serve
+      `assets/index-Bykxkcrf.js` with `assets/index-fENfh4zq.css`, not the old
+      `index-k4onW4qp.js`. No git commit, git tag, git push, registry push, or Tailscale/Funnel/
+      Caddy source config change.
 
 ## ✅ Group D / D4 — step 7 production cutover (done 2026-11-19)
 

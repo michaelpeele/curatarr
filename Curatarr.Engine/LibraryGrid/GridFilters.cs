@@ -25,6 +25,55 @@ public static class GridFilters
         return haystack.Contains(token!.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Move a leading The/A/An to the end: "The cat" -> "cat, the".</summary>
+    public static string? NormalizeLeadingArticle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return title;
+        var value = title.Trim();
+        var prefix = value.StartsWith("the ", StringComparison.OrdinalIgnoreCase) ? "the "
+            : value.StartsWith("a ", StringComparison.OrdinalIgnoreCase) ? "a "
+            : value.StartsWith("an ", StringComparison.OrdinalIgnoreCase) ? "an "
+            : null;
+        if (prefix is null) return title;
+        var article = prefix.TrimEnd();
+        var rest = value[prefix.Length..].Trim();
+        if (rest.Length == 0) return title;
+        return char.ToUpperInvariant(rest[0]) + rest[1..] + ", " + article;
+    }
+
+    /// <summary>Sort key: drop a leading The/A/An. Buckets still use the raw title.</summary>
+    public static string? SortTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return title;
+        var value = title.Trim();
+        foreach (var prefix in new[] { "the ", "a ", "an " })
+        {
+            if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = value[prefix.Length..].Trim();
+                return rest.Length == 0 ? title : rest;
+            }
+        }
+        return value;
+    }
+
+    /// <summary>Display/bucket title: "The Cat" -> "Cat, The".</summary>
+    public static string? DisplayTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return title;
+        var value = title.Trim();
+        var prefix = value.StartsWith("the ", StringComparison.OrdinalIgnoreCase) ? "the "
+            : value.StartsWith("a ", StringComparison.OrdinalIgnoreCase) ? "a "
+            : value.StartsWith("an ", StringComparison.OrdinalIgnoreCase) ? "an "
+            : null;
+        if (prefix is null) return value;
+        var article = prefix.TrimEnd();
+        var rest = value[prefix.Length..].Trim();
+        if (rest.Length == 0) return title;
+        var articleDisplay = char.ToUpperInvariant(article[0]) + article[1..].ToLowerInvariant();
+        return char.ToUpperInvariant(rest[0]) + rest[1..] + ", " + articleDisplay;
+    }
+
     /// <summary>
     /// Delimiter-aware so id 3 never matches inside 35. Null/empty never matches.
     /// </summary>

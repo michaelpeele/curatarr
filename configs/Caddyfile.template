@@ -6,6 +6,17 @@ __CADDY_EMAIL_LINE__
 {$CURATARR_DOMAIN} {
 	encode zstd gzip
 
+	# Public mockup review gallery — unauthenticated review artifacts only.
+	redir /mockups /mockups/ 301
+
+	handle /mockups/* {
+		reverse_proxy 127.0.0.1:5173 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
 	reverse_proxy 127.0.0.1:__UPSTREAM_PORT__ {
 		header_up Host {host}
 		header_up X-Forwarded-Proto {scheme}

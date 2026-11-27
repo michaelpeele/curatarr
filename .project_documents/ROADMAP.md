@@ -75,25 +75,39 @@
       pinned below the sticky filter toolbar with an opaque background, border and explicit z-index;
       do not change selection semantics, and verify it does not overlap `BottomBar` on mobile/iOS.
       This is a separate UI follow-up; do not fold it into Group D registry/multi-arch CI work.
-- [ ] **7. (NEXT UP) Search bar searches on every keystroke** — reported by UAT user 2026-11-20.
+- [x] **7. Search bar searches on every keystroke** — reported by UAT user 2026-11-20.
       Repro: type a title in the library search bar; each letter triggers a search and the full-page
       loading screen pops up repeatedly. Expected: pause typing before searching, with no loading
-      flash per keystroke. Recommendation: 300 ms debounce; use 400–500 ms only if the loading
-      overlay still flickers. Cancel stale requests and do not show the full-page loading overlay
-      for each keystroke. Apply debounce to both paged and non-paged paths; currently
-      `PosterGrid.tsx` defines `SEARCH_DEBOUNCE_MS = 250` but only uses it when `PAGING_ENABLED`,
-      while the non-paged path filters on raw `searchQuery`.
-- [ ] **8. (NEXT UP) Library search behaves like begins-with; normalize leading articles** — reported
+      flash per keystroke. Fixed 2026-11-20 with `SEARCH_DEBOUNCE_MS = 1250` applied to paged and
+      non-paged paths, `clearSearch()` for immediate filter resets, `AbortController` plus sequence
+      guards for stale requests, and search-only resets that keep visible cards and suppress the
+      full-page placeholder. Verified in sandbox with one request 1251 ms after the final typed
+      character, zero requests during typing, and no loading flash.
+- [x] **8. Library search behaves like begins-with; normalize leading articles** — reported
       by UAT user 2026-11-20. Repro: search `cat` on the library page; `The cat In the Hat` is not
-      found. Expected: search matches title words anywhere, not only a leading-word prefix. Note:
-      current grid code claims substring matching (`GridFilters.MatchesTokens` uses
-      `haystack.Contains(token, StringComparison.OrdinalIgnoreCase)`), so verify which search path
-      produced the report and fix that path. Also normalize leading articles for all titles: `The
-      cat in the hat` → `Cat in the hat, the`; do the same for `A` → `, a` and `An` → `, an`. Apply
-      normalization to both the search haystack and the display text on poster cards.
-- [ ] **9. Second hide click removes card before Sync** — reported 2026-11-20. Repro:
+      found. Verified both paths already used ordinal-ignore-case substring token matching in
+      `GridFilters.MatchesTokens`; the report came from leading-article title indexing/display.
+      Fixed 2026-11-20 by appending normalized leading articles to client and server search
+      haystacks while keeping stored titles original. Card display and `img[alt]` now use
+      `Cat in the Hat, The (1971)/(2003)` with capital `The`; display titles also drive letter
+      buckets, the optional letter filter and `letterOffsets`, so that title is in letter `C`,
+      not `T`. Client and server sort keys still strip leading `The`/`A`/`An`, so that title
+      sorts under `C`. The paged response carries `letterOffsets` for jump targets; Rolodex
+      clicks scroll to an existing anchor or fetch the target page window without setting
+      `letter=`, applying a letter filter, or showing a `Letter: X` chip. Sandbox checks
+      confirmed display-title card text, stripped sort ordering, letter-C bucketing, and
+      scroll-only Rolodex behaviour.
+- [x] **9. Second hide click removes card before Sync** — reported 2026-11-20. Repro:
       "if I click hide twice it hides from the page without clicking sync, I have to click sync for
-      the title to reappear." No analysis yet.
+      the title to reappear." Added 2026-11-20: "updates for add to library pending sync don’t
+      appear unless I refresh page. Hide works with #13 update." Fixed in `PosterGrid.tsx`; see
+      [RESEARCH-bug-9.md](RESEARCH-bug-9.md). Public flip completed `16:39:32Z` with
+      `index-Bwf7dh0Y.js`.
+- [x] **10. Add-to-library after pending hide removes card** — reported 2026-11-20. Repro:
+      "9 fixed, similar bug, try clicking hide, add to library, confirm prompt. Assett disappears
+      from page." Fixed in `PosterGrid.tsx`; see [RESEARCH-bug-10.md](RESEARCH-bug-10.md).
+      Sandbox verified with `index-B0vlF4Og.js`; standby `1.1.2` smoke passed `17:06:51Z`.
+      Public flip completed `17:32:49Z` with `index-B0vlF4Og.js`.
 
 ## Immediate (after smoke-test sign-off)
 

@@ -346,8 +346,10 @@ function CardActions({
   onUnapprove,
   onHide,
   onUnhide,
+  onCancelHide,
   onHideAndUnapprove,
   onApproveAndUnhide,
+  onApproveAndCancelHide,
 }: {
   markState: MarkState;
   approving: boolean;
@@ -358,8 +360,10 @@ function CardActions({
   onUnapprove: () => void;
   onHide: () => void;
   onUnhide: () => void;
+  onCancelHide: () => void;
   onHideAndUnapprove: () => void;
   onApproveAndUnhide: () => void;
+  onApproveAndCancelHide: () => void;
 }) {
   const hidden = hiddenState !== "visible";
   const markColor =
@@ -400,6 +404,12 @@ function CardActions({
       onUnapprove();
       return;
     }
+    // A pending hide is still visible. Approving the library mark must cancel
+    // that request first; hiding it locally would drop the card from the page.
+    if (hideRequested) {
+      onApproveAndCancelHide();
+      return;
+    }
     if (hidden) {
       const ok = window.confirm(
         "Choosing Library removes this title from Hidden.\n\n" +
@@ -412,6 +422,12 @@ function CardActions({
   };
 
   const handleHideClick = () => {
+    // A pending hide is still visible. Clicking the yellow eye again cancels
+    // that request; it must not patch the card into the hidden state.
+    if (hideRequested) {
+      onCancelHide();
+      return;
+    }
     if (hidden) {
       onUnhide();
       return;
@@ -552,7 +568,7 @@ const ALL_LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
 // previous listSourceItems()-based path side by side for comparison.
 const PAGING_ENABLED = import.meta.env.VITE_LIBRARY_PAGING !== "false";
 const PAGE_SIZE = 60;
-const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_DEBOUNCE_MS = 1250;
 
 // Toolbar affordances (Clear / Hide / Show filters) and the inline status text.
 const toolbarButtonStyle: CSSProperties = {
@@ -850,6 +866,37 @@ function labelFor(item: SourceItem): string {
   return (item.mediaType === "Movie" ? item.title : item.showTitle) ?? "Untitled";
 }
 
+function normalizeLeadingArticle(title: string): string {
+  const match = /^(the|a|an)\s+(.+)$/i.exec(title.trim());
+  if (!match) return title;
+  const [, article, rest] = match;
+  return `${rest.charAt(0).toUpperCase()}${rest.slice(1)}, ${article.toLowerCase()}`;
+}
+
+// Word-anywhere search uses normalizeLeadingArticle above. Ordering, buckets and
+// display need the original title: strip articles only for the sort key.
+function sortTitle(title: string): string {
+  const value = title.trim();
+  const match = /^(the|a|an)\s+(.+)$/i.exec(value);
+  if (!match) return value;
+  const rest = match[2].trim();
+  return rest.length > 0 ? rest : value;
+}
+
+function displayTitleFor(title: string): string {
+  const value = title.trim();
+  const match = /^(the|a|an)\s+(.+)$/i.exec(value);
+  if (!match) {
+    const first = value.search(/\S/);
+    return first < 0 ? value : value.slice(0, first) + value.charAt(first).toUpperCase() + value.slice(first + 1);
+  }
+  const [, article, restValue] = match;
+  const rest = restValue.trim();
+  if (!rest) return value;
+  const articleDisplay = article.charAt(0).toUpperCase() + article.slice(1).toLowerCase();
+  return rest.charAt(0).toUpperCase() + rest.slice(1) + ", " + articleDisplay;
+}
+
 function letterFor(label: string): string {
   const c = label.trim().charAt(0).toUpperCase();
   return /[A-Z]/.test(c) ? c : "#";
@@ -921,6 +968,14 @@ function entryToShowGroup(entry: LibraryEntry): ShowGroup {
 
 function libraryEntryKey(entry: LibraryEntry): string {
   return entry.kind === "movie" ? `movie:${entry.id}` : `show:${entry.key}`;
+}
+
+// Matches the id used by handleApprove / handleApproveShow so optimistic
+// approvals can be applied to server-paged view membership.
+function pagedApprovalId(entry: LibraryEntry): string {
+  return entry.kind === "movie"
+    ? (entry.id ?? entry.representativeId ?? entry.key ?? "")
+    : (entry.representativeId ?? entry.id ?? entry.key ?? "");
 }
 
 function toRenderEntry(entry: LibraryEntry): RenderEntry {
@@ -1221,19 +1276,32 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
   const [facets, setFacets] = useState<LibraryFacets | null>(null);
   const [letterFilter, setLetterFilter] = useState<string | null>(null);
+  const [letterOffsets, setLetterOffsets] = useState<Record<string, number>>({});
+  const [suppressInitialPlaceholder, setSuppressInitialPlaceholder] = useState(false);
+  const pendingJumpRef = useRef<string | null>(null);
   const requestSeqRef = useRef(0); // drops responses from superseded filters
   const appendInFlightRef = useRef(false);
+  const pageAbortRef = useRef<AbortController | null>(null);
+  const lastFilterKeyRef = useRef<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const scanReloadRef = useRef(0);
   const reloadRef = useRef<() => void>(() => {});
 
-  const effectiveSearchQuery = PAGING_ENABLED ? debouncedQuery : searchQuery;
+  const effectiveSearchQuery = debouncedQuery;
+
+  const clearSearch = useCallback(() => {
+    setSearchQuery("");
+    setDebouncedQuery("");
+  }, []);
 
   useEffect(() => {
-    if (!PAGING_ENABLED) return;
     const handle = window.setTimeout(() => setDebouncedQuery(searchQuery), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(handle);
   }, [searchQuery]);
+
+  useEffect(() => {
+    return () => pageAbortRef.current?.abort();
+  }, []);
 
   function setMultiselect(next: boolean) {
     setSelectionMode(next);
@@ -1267,17 +1335,20 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   }), [libraryId, libraryMediaType, effectiveSearchQuery, genreFilter, ratingFilter, studioFilter, networkFilter, letterFilter, viewFilter, isAdmin]);
 
   const fetchPage = useCallback(async (offset: number, replace: boolean) => {
-    // Only appends are coalesced; a filter change must always supersede an
-    // in-flight "load more" request.
+    // Only appends are coalesced; a replace supersedes any in-flight append.
     if (!replace && appendInFlightRef.current) return;
-    if (replace) appendInFlightRef.current = true;
+    pageAbortRef.current?.abort();
+    const controller = new AbortController();
+    pageAbortRef.current = controller;
     const seq = ++requestSeqRef.current;
+    appendInFlightRef.current = !replace;
     try {
-      const page = await api.listLibraryEntries(pageParams(offset));
+      const page = await api.listLibraryEntries(pageParams(offset), controller.signal);
       if (seq !== requestSeqRef.current) return;
       setPagedTotal(page.total);
       setPageOffset(page.offset + page.entries.length);
       setHasMore(page.hasMore);
+      if (replace) setLetterOffsets(page.letterOffsets ?? {});
       setPagedEntries((prev) => {
         if (replace) return page.entries;
         const seen = new Set(prev.map(libraryEntryKey));
@@ -1285,13 +1356,27 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       });
       setError(null);
     } catch (e) {
+      if ((e as Error).name === "AbortError") return;
       if (seq === requestSeqRef.current) setError((e as Error).message);
     } finally {
+      if (seq !== requestSeqRef.current) return;
       appendInFlightRef.current = false;
       if (replace) setLoading(false);
       setLoadingMore(false);
     }
   }, [pageParams]);
+
+  // Rolodex clicks only scroll. When the target anchor is not loaded yet,
+  // fetch the page containing that letter, then scroll once it renders.
+  useEffect(() => {
+    const letter = pendingJumpRef.current;
+    if (!letter || pagedEntries.length === 0) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`letter-${letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      pendingJumpRef.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pagedEntries]);
 
   const loadFacets = useCallback(async () => {
     try {
@@ -1313,22 +1398,41 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     };
   }, [fetchPage, loadFacets]);
 
-  // Any filter change refetches page 0; the callback identity carries all of
-  // them, so this effect is the single reset point for offset/entries.
+  const filterKey = JSON.stringify([
+    libraryId,
+    libraryMediaType,
+    genreFilter,
+    ratingFilter,
+    studioFilter,
+    networkFilter,
+    letterFilter,
+    viewFilter,
+    isAdmin,
+    refreshKey,
+  ]);
+
+  // Any filter change refetches page 0. A search-only change keeps the current
+  // cards visible so the initial placeholder cannot flash between keystrokes.
   useEffect(() => {
     if (!PAGING_ENABLED) return;
+    const searchOnly = lastFilterKeyRef.current === filterKey;
+    lastFilterKeyRef.current = filterKey;
+    pendingJumpRef.current = null;
+    setSuppressInitialPlaceholder(searchOnly);
     setLoading(true);
     setError(null);
-    setPagedEntries([]);
-    setPagedTotal(0);
-    setPageOffset(0);
-    setHasMore(false);
     setSelectedKeys(new Set());
     setMarkAction("none");
     setHideAction("none");
+    if (!searchOnly) {
+      setPagedEntries([]);
+      setPagedTotal(0);
+      setPageOffset(0);
+      setHasMore(false);
+      void loadFacets();
+    }
     void fetchPage(0, true);
-    void loadFacets();
-  }, [fetchPage, loadFacets, refreshKey]);
+  }, [fetchPage, loadFacets, refreshKey, filterKey]);
 
   const loadNextPage = useCallback(() => {
     if (!PAGING_ENABLED || !hasMore || loading || loadingMore) return;
@@ -1380,12 +1484,25 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
 
   useEffect(() => {
     if (PAGING_ENABLED) return;
+    const controller = new AbortController();
+    let cancelled = false;
     setLoading(true);
     api
-      .listSourceItems(libraryId)
-      .then(applySourceRows)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .listSourceItems(libraryId, controller.signal)
+      .then((rows) => {
+        if (!cancelled) applySourceRows(rows);
+      })
+      .catch((e) => {
+        if (cancelled || (e as Error).name === "AbortError") return;
+        setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [PAGING_ENABLED, refreshKey, libraryId]);
 
   // Approval timestamps come from the same annotated grid response, so the
@@ -1552,9 +1669,18 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const entries = useMemo<RenderEntry[]>(() => {
     if (PAGING_ENABLED) {
       // The server already applied library media type, view, q, genre, rating,
-      // studio, network and letter. Only the optimistic hidden patch is local.
+      // studio, network and letter. Hidden and approval patches are local.
+      const approvedInView = (entry: LibraryEntry): boolean => {
+        const id = pagedApprovalId(entry);
+        return !!id && approvedIds.has(id);
+      };
       return pagedEntries
         .filter((entry) => (viewFilter === "hidden" ? entry.hidden : !entry.hidden))
+        .filter((entry) => {
+          if (viewFilter !== "library" && viewFilter !== "unmarked") return true;
+          const approved = entry.approved || approvedInView(entry);
+          return viewFilter === "library" ? approved : !approved;
+        })
         .map(toRenderEntry);
     }
     // When a media type is selected, filter out everything that doesn't match.
@@ -1681,8 +1807,8 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     for (const entry of entries) {
       const parts =
         entry.kind === "movie"
-          ? [labelFor(entry.item), entry.item.director ?? "", entry.item.cast ?? ""]
-          : [entry.group.title, entry.group.creators ?? "", entry.group.cast ?? ""];
+          ? [normalizeLeadingArticle(labelFor(entry.item)), entry.item.director ?? "", entry.item.cast ?? ""]
+          : [normalizeLeadingArticle(entry.group.title), entry.group.creators ?? "", entry.group.cast ?? ""];
       map.set(entry, parts.join(" ").toLowerCase());
     }
     return map;
@@ -1694,7 +1820,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     setRatingFilter(null);
     setStudioFilter(null);
     setNetworkFilter(null);
-    setSearchQuery("");
+    clearSearch();
     setOpenFilter(null);
     setViewFilter("all");
     if (PAGING_ENABLED) setLetterFilter(null);
@@ -1702,17 +1828,18 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     setSelectedKeys(new Set());
     setMarkAction("none");
     setHideAction("none");
-  }, [libraryMediaType]);
+  }, [libraryMediaType, clearSearch]);
 
   // Hidden state is per library, so the view filter must not carry over.
   useEffect(() => {
+    clearSearch();
     setViewFilter("all");
     if (PAGING_ENABLED) setLetterFilter(null);
     setSelectionMode(false);
     setSelectedKeys(new Set());
     setMarkAction("none");
     setHideAction("none");
-  }, [libraryId]);
+  }, [libraryId, clearSearch]);
 
   // Preserve optimistic icon changes without moving a card in the paged list.
   function patchPagedEntry(key: string, patch: Partial<LibraryEntry>) {
@@ -1730,7 +1857,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       await api.approve(libraryId, item.id);
       const ids = await api.getApprovedItemIds(libraryId);
       setApprovedIds(new Set(ids));
-      patchPagedEntry(item.id, { approved: true, approvedAt: new Date().toISOString() });
+      patchPagedEntry(item.id, { approved: true, approvedAt: null });
       showToast(`"${item.mediaType === "Movie" ? (item.title ?? "Untitled") : (item.showTitle ?? "Untitled")}" added to library`, "success");
       return true;
     } catch (e) {
@@ -1798,7 +1925,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       await api.approve(libraryId, repId);
       const ids = await api.getApprovedItemIds(libraryId);
       setApprovedIds(new Set(ids));
-      patchPagedEntry(group.key, { approved: true, approvedAt: new Date().toISOString() });
+      patchPagedEntry(group.key, { approved: true, approvedAt: null });
       showToast(
         `"${group.title}" added to library`,
         "success"
@@ -1888,6 +2015,43 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     }
   }
 
+  // Cancelling a pending hide is not an unhide: the hide was never applied, so
+  // the card stays visible and the request stamp is cleared immediately. The
+  // API call is the same unhideItems; the server cancels the pending row.
+  async function cancelPendingHide(key: string, ids: string[]): Promise<boolean> {
+    if (!libraryId || ids.length === 0) return false;
+    const previousStamp = hiddenAtFor(ids);
+
+    if (PAGING_ENABLED) {
+      patchPagedEntry(key, { hidden: false, hiddenAt: null, unhideRequestedAt: null });
+    } else {
+      setItems((prev) => prev.map((item) => ids.includes(item.id)
+        ? { ...item, hidden: false, hiddenAt: null, unhideRequestedAt: null }
+        : item));
+    }
+    setHidingKey(key);
+    try {
+      await api.unhideItems(libraryId, ids);
+      showToast(
+        `${ids.length === 1 ? "Hide" : `${ids.length} hides`} request cancelled`,
+        "info"
+      );
+      return true;
+    } catch (e) {
+      if (PAGING_ENABLED) {
+        patchPagedEntry(key, { hidden: false, hiddenAt: previousStamp, unhideRequestedAt: null });
+      } else {
+        setItems((prev) => prev.map((item) => ids.includes(item.id)
+          ? { ...item, hidden: false, hiddenAt: previousStamp, unhideRequestedAt: null }
+          : item));
+      }
+      showToast((e as Error).message, "error");
+      return false;
+    } finally {
+      setHidingKey(null);
+    }
+  }
+
   // A confirmed Library ↔ Hidden switch must apply BOTH changes. If the first
   // call fails its helper already toasted the error and we skip the second, so
   // a partial switch is never reported as success.
@@ -1910,7 +2074,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       </div>
     );
   }
-  if (PAGING_ENABLED && loading && itemCount === 0) {
+  if (PAGING_ENABLED && loading && itemCount === 0 && !suppressInitialPlaceholder) {
     return <InitialLoadingPlaceholder />;
   }
   if (error) {
@@ -1924,22 +2088,27 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   // An early return here would unmount the filter bar, leaving no way to
   // switch back to All or clear a filter after an optimistic hide/unhide.
 
-  const sorted = [...entries].sort((a, b) => titleForEntry(a).localeCompare(titleForEntry(b)));
+  const sorted = [...entries].sort((a, b) =>
+    sortTitle(titleForEntry(a)).localeCompare(sortTitle(titleForEntry(b)))
+  );
   const groups = new Map<string, RenderEntry[]>();
   for (const entry of sorted) {
-    const letter = letterFor(titleForEntry(entry));
+    const letter = letterFor(displayTitleFor(titleForEntry(entry)));
     if (!groups.has(letter)) groups.set(letter, []);
     groups.get(letter)!.push(entry);
   }
 
   function jumpTo(letter: string) {
-    if (PAGING_ENABLED) {
-      // Paged grids have no #letter-M anchors; drive the server letter filter
-      // instead so the rail still jumps to the right section.
-      setLetterFilter((current) => (current === letter ? null : letter));
+    const anchor = document.getElementById(`letter-${letter}`);
+    if (anchor) {
+      anchor.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    document.getElementById(`letter-${letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!PAGING_ENABLED) return;
+    const offset = letterOffsets[letter];
+    if (offset === undefined) return;
+    pendingJumpRef.current = letter;
+    void fetchPage(Math.floor(offset / PAGE_SIZE) * PAGE_SIZE, true);
   }
 
   // Mirrors the server's DetailsBackfill.Pending predicate: only items with
@@ -2346,11 +2515,6 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                   {detailsStatus}
                 </span>
               )}
-              {PAGING_ENABLED && letterFilter && (
-                <button onClick={() => setLetterFilter(null)} style={toolbarButtonStyle}>
-                  Letter: {letterFilter} ✕
-                </button>
-              )}
               {anyFilterActive && (
                 <button
                   onClick={() => {
@@ -2359,7 +2523,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                     setRatingFilter(null);
                     setStudioFilter(null);
                     setNetworkFilter(null);
-                    setSearchQuery("");
+                    clearSearch();
                     setLetterFilter(null);
                     setOpenFilter(null);
                   }}
@@ -2531,12 +2695,19 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                       inHiddenView={viewFilter === "hidden"}
                       onHide={() => changeHidden(entry.item.id, [entry.item.id], true)}
                       onUnhide={() => changeHidden(entry.item.id, [entry.item.id], false)}
+                      onCancelHide={() => cancelPendingHide(entry.item.id, [entry.item.id])}
                       onHideAndUnapprove={() => {
                         void switchToHidden(() => handleUnapprove(entry.item), entry.item.id, [entry.item.id]);
                       }}
                       onApproveAndUnhide={() => {
                         void switchToLibrary(
                           () => changeHidden(entry.item.id, [entry.item.id], false),
+                          () => handleApprove(entry.item)
+                        );
+                      }}
+                      onApproveAndCancelHide={() => {
+                        void switchToLibrary(
+                          () => cancelPendingHide(entry.item.id, [entry.item.id]),
                           () => handleApprove(entry.item)
                         );
                       }}
@@ -2568,6 +2739,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                       inHiddenView={viewFilter === "hidden"}
                       onHide={() => changeHidden(entry.group.key, entry.group.episodeIds, true)}
                       onUnhide={() => changeHidden(entry.group.key, entry.group.episodeIds, false)}
+                      onCancelHide={() => cancelPendingHide(entry.group.key, entry.group.episodeIds)}
                       onHideAndUnapprove={() => {
                         void switchToHidden(
                           () => handleUnapproveShow(entry.group),
@@ -2578,6 +2750,12 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                       onApproveAndUnhide={() => {
                         void switchToLibrary(
                           () => changeHidden(entry.group.key, entry.group.episodeIds, false),
+                          () => handleApproveShow(entry.group)
+                        );
+                      }}
+                      onApproveAndCancelHide={() => {
+                        void switchToLibrary(
+                          () => cancelPendingHide(entry.group.key, entry.group.episodeIds),
                           () => handleApproveShow(entry.group)
                         );
                       }}
@@ -2638,9 +2816,9 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
               background: "none",
               padding: "1px 0",
               cursor: PAGING_ENABLED || displayGroups.has(letter) ? "pointer" : "default",
-              color: displayGroups.has(letter) || letterFilter === letter ? "var(--color-primary)" : "var(--text-muted)",
-              opacity: displayGroups.has(letter) || letterFilter === letter ? 1 : 0.4,
-              fontWeight: displayGroups.has(letter) || letterFilter === letter ? 600 : 400,
+              color: displayGroups.has(letter) ? "var(--color-primary)" : "var(--text-muted)",
+              opacity: displayGroups.has(letter) ? 1 : 0.4,
+              fontWeight: displayGroups.has(letter) ? 600 : 400,
             }}
           >
             {letter}
@@ -2685,8 +2863,10 @@ function PosterCard({
   inHiddenView,
   onHide,
   onUnhide,
+  onCancelHide,
   onHideAndUnapprove,
   onApproveAndUnhide,
+  onApproveAndCancelHide,
   onOpenDetails,
   showMatch,
   onMatch,
@@ -2706,8 +2886,10 @@ function PosterCard({
   inHiddenView: boolean;
   onHide: () => void;
   onUnhide: () => void;
+  onCancelHide: () => void;
   onHideAndUnapprove: () => void;
   onApproveAndUnhide: () => void;
+  onApproveAndCancelHide: () => void;
   onOpenDetails: () => void;
   showMatch: boolean;
   onMatch: () => void;
@@ -2716,10 +2898,14 @@ function PosterCard({
   onToggleSelect: () => void;
   qualitySuffixText: string;
 }) {
+  const title =
+    item.mediaType === "Movie"
+      ? displayTitleFor(item.title ?? "Untitled")
+      : displayTitleFor(item.showTitle ?? "Untitled");
   const label =
     (item.mediaType === "Movie"
-      ? `${item.title ?? "Untitled"}${item.year ? ` (${item.year})` : ""}`
-      : `${item.showTitle ?? "Untitled"} S${String(item.seasonNumber ?? 0).padStart(2, "0")}E${String(
+      ? `${title}${item.year ? ` (${item.year})` : ""}`
+      : `${title} S${String(item.seasonNumber ?? 0).padStart(2, "0")}E${String(
           item.episodeNumber ?? 0
         ).padStart(2, "0")}`) + qualitySuffixText;
   const pending = pendingAction(markState, hiddenState, inHiddenView);
@@ -2804,8 +2990,10 @@ function PosterCard({
             onUnapprove={onUnapprove}
             onHide={onHide}
             onUnhide={onUnhide}
+            onCancelHide={onCancelHide}
             onHideAndUnapprove={onHideAndUnapprove}
             onApproveAndUnhide={onApproveAndUnhide}
+            onApproveAndCancelHide={onApproveAndCancelHide}
           />
         )}
       </div>
@@ -2826,8 +3014,10 @@ function ShowCard({
   inHiddenView,
   onHide,
   onUnhide,
+  onCancelHide,
   onHideAndUnapprove,
   onApproveAndUnhide,
+  onApproveAndCancelHide,
   onRefresh,
   showMatch,
   onMatch,
@@ -2848,8 +3038,10 @@ function ShowCard({
   inHiddenView: boolean;
   onHide: () => void;
   onUnhide: () => void;
+  onCancelHide: () => void;
   onHideAndUnapprove: () => void;
   onApproveAndUnhide: () => void;
+  onApproveAndCancelHide: () => void;
   onRefresh: () => void;
   showMatch: boolean;
   onMatch: () => void;
@@ -2863,6 +3055,7 @@ function ShowCard({
       ? `S${String(group.latestSeason).padStart(2, "0")}E${String(group.latestEpisode).padStart(2, "0")}`
       : null;
   const pending = pendingAction(markState, hiddenState, inHiddenView);
+  const displayTitle = displayTitleFor(group.title);
 
   const metaStyle: React.CSSProperties = {
     fontFamily: "var(--font-body)",
@@ -2943,7 +3136,7 @@ function ShowCard({
         {group.posterUrl ? (
           <img
             src={posterThumb(group.posterUrl)}
-            alt={group.title}
+            alt={displayTitle}
             loading="lazy"
             decoding="async"
             draggable={false}
@@ -2972,7 +3165,7 @@ function ShowCard({
             lineHeight: 1.3,
           }}
         >
-          {group.title}{qualitySuffix(group.episodes.map((episode) => episode.relativePath))}
+          {displayTitle}{qualitySuffix(group.episodes.map((episode) => episode.relativePath))}
         </p>
         <p style={metaStyle}>
           {group.episodeCount} {group.episodeCount === 1 ? "episode" : "episodes"}
@@ -2992,8 +3185,10 @@ function ShowCard({
             onUnapprove={onUnapprove}
             onHide={onHide}
             onUnhide={onUnhide}
+            onCancelHide={onCancelHide}
             onHideAndUnapprove={onHideAndUnapprove}
             onApproveAndUnhide={onApproveAndUnhide}
+            onApproveAndCancelHide={onApproveAndCancelHide}
           />
         )}
       </div>
