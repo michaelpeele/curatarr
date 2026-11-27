@@ -36,8 +36,8 @@ Task markers used below:
 
 ## Sprint: test baseline — sprint:baseline
 
-- [x] Restore the green xUnit baseline — see [PLAN-looparr-baseline.md](.project_documents/PLAN-looparr-baseline.md#restore-the-green-xunit-baseline) [sprint:baseline]
-- [ ] (validation: Backend) [Backend] Validation [sprint:baseline]
+- [x] Restore the green xUnit baseline — see [PLAN-looparr-baseline.md](.project_documents/PLAN-looparr-baseline.md) [sprint:baseline]
+- [x] (validation: Backend) [Backend] Validation [sprint:baseline]
 
 ## Sprint: metadata matching — sprint:matching
 

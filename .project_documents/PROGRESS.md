@@ -1,5 +1,14 @@
 # Curatarr — Progress
 
+## Sprint baseline validation — 2026-11-27
+
+- Command: `docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo`
+- Summary: `Passed!  - Failed:     0, Passed:   143, Skipped:     0, Total:   143, Duration: 3 s - Curatarr.Tests.dll (net10.0)`
+- Exit code: `0`. 143/143 passing.
+- `git diff --check` clean: no output, exit code `0`.
+- Pre-run `git status --short` showed only `plan.md` modified: the pre-existing link-anchor tweak to the baseline task line, carried in this commit. No other dirt.
+- Test-only validation. No sandbox build, promotion, or prod action required. No source, test, or configuration edits.
+
 ## Test baseline — restored 2026-11-26
 
 - `GridFilters.SortTitle` is case-preserving: it drops a leading `The`/`A`/`An` and returns the
