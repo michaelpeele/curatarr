@@ -36,6 +36,7 @@ Task markers used below:
 
 ## Sprint: test baseline — sprint:baseline
 
+- [x] Right Align settings text to match the rest of sidebar options
 - [x] Restore the green xUnit baseline — see [PLAN-looparr-baseline.md](.project_documents/PLAN-looparr-baseline.md) [sprint:baseline]
 - [x] (validation: Backend) [Backend] Validation [sprint:baseline]
 

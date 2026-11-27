@@ -167,6 +167,7 @@ export function Sidebar({
                 justifyContent: "space-between",
                 alignItems: "center",
                 textAlign: "left",
+                position: "relative",
                 padding: isTablet ? "8px 0.65rem" : "8px 1rem",
                 border: "none",
                 borderLeft: "3px solid transparent",
@@ -185,11 +186,19 @@ export function Sidebar({
                 <span style={{ display: "inline-flex" }}><GearIcon /></span>
               ) : (
                 <>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
-                    <GearIcon />
-                    <span>Settings</span>
+                  <span style={{ display: "inline-flex", flexShrink: 0 }}><GearIcon /></span>
+                  <span>Settings</span>
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: isTablet ? "3px" : "4px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      fontSize: "10px",
+                    }}
+                  >
+                    {settingsExpanded ? "▾" : "▸"}
                   </span>
-                  <span style={{ fontSize: "10px" }}>{settingsExpanded ? "▾" : "▸"}</span>
                 </>
               )}
             </button>
