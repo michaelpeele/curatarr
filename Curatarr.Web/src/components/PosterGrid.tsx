@@ -202,9 +202,8 @@ function PendingStrip({ action }: { action: Exclude<PendingAction, null> }) {
   );
 }
 
-// Client-side mirror of the engine's TitleQueryParser, used to prefill the
-// Match modal from a show title / dotted release filename. Kept deliberately
-// small and dependency-free; the server owns the canonical implementation.
+// Client mirror of the engine's deterministic title cleanup, used to prefill
+// the Match modal. The server owns the canonical query generation.
 const RELEASE_TOKENS = new Set([
   "2160p", "1080p", "720p", "480p", "4k", "uhd",
   "bluray", "blu-ray", "bdrip", "brrip", "webrip", "web-dl", "hdtv",
@@ -213,34 +212,89 @@ const RELEASE_TOKENS = new Set([
   "remux", "extended", "unrated", "imax", "hdr", "dv", "hdr10",
 ]);
 
+const JUNK_PREFIX = /^(?:[⚠️]+\s*)+/u;
+const JUNK_PHRASE =
+  /^\(?(?:candidate\s+for\s+deletion|do\s+not\s+delete|warning|junk|scratch|temp(?:orary)?|new\s+folder)\b[^)\]]*[)\]]?\s*[:–—-]*\s*/i;
+const REGIONAL_SUFFIX = /[\s\-–—]*[\[(](?:US|UK|AU|CA)[\])]\s*$/i;
+const SERIES_COPY_SUFFIX = /\s+SERIES\s+COPY\s*$/i;
+const RELEASE_GROUP = /-\s*[A-Z0-9]{3,}\s*$/;
+const YEAR_PATTERN = /\b(?:18[8-9]\d|19\d{2}|20[0-9]{2})\b/;
+
+function stripJunkPrefix(value: string): string {
+  let cleaned = value.trim();
+  let previous = "";
+  while (cleaned !== previous) {
+    previous = cleaned;
+    cleaned = cleaned
+      .replace(JUNK_PREFIX, "")
+      .replace(JUNK_PHRASE, "")
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+      .trim();
+  }
+  return cleaned;
+}
+
 function normalizeTitleQuery(input: string): { title: string; year: number | null } {
   const text = (input ?? "").trim();
   if (!text) return { title: "", year: null };
 
-  const canonical = /^(.+?)\s*\((\d{4})\)\s*$/.exec(text);
-  if (canonical) return { title: canonical[1].trim(), year: Number(canonical[2]) };
-
-  // Relative paths may be "Folder/Folder.mkv". Take the filename and drop its
-  // extension before normalising separators so release tags are not split
-  // across a slash or hidden inside ".mkv".
-  let cleaned = text.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? text;
-  cleaned = cleaned.replace(/\.[A-Za-z0-9]{2,4}$/, "");
-  cleaned = cleaned.replace(/[._+]/g, " ").replace(/\s+/g, " ").trim();
+  let working = text;
   let year: number | null = null;
-  const yearMatch = /\b(?:18[8-9]\d|19\d{2}|20[0-9]{2})\b/.exec(cleaned);
-  if (yearMatch) {
-    year = Number(yearMatch[0]);
-    cleaned = (cleaned.slice(0, yearMatch.index) + " " + cleaned.slice(yearMatch.index + yearMatch[0].length))
-      .replace(/\s+/g, " ").trim();
+  const canonical = /^(.+?)\s*\((\d{4})\)\s*$/.exec(working);
+  if (canonical) {
+    working = canonical[1];
+    year = Number(canonical[2]);
+  } else {
+    // Relative paths may be "Folder/Folder.mkv". Take the filename and drop its
+    // extension before normalising separators so release tags are not split
+    // across a slash or hidden inside ".mkv".
+    working = working.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? working;
+    working = working.replace(/\.[A-Za-z0-9]{2,4}$/, "");
+    working = working.replace(/[._+]/g, " ").replace(/\s+/g, " ").trim();
+    const yearMatch = YEAR_PATTERN.exec(working);
+    if (yearMatch) {
+      year = Number(yearMatch[0]);
+      working = (
+        working.slice(0, yearMatch.index) +
+        " " +
+        working.slice(yearMatch.index + yearMatch[0].length)
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+    }
   }
-  const withoutGroup = cleaned.replace(/-\s*[A-Z0-9]{3,}\s*$/, "").trim();
-  if (withoutGroup) cleaned = withoutGroup;
 
-  const tokens = cleaned.split(/\s+/)
-    .map((t) => t.replace(/^-+|-+$/g, ""))
-    .filter((t) => t.length > 0 && !RELEASE_TOKENS.has(t.toLowerCase()));
-  const title = tokens.join(" ").trim();
-  return { title: title || cleaned, year };
+  const strippedJunk = stripJunkPrefix(working);
+  const hadJunkPrefix = strippedJunk !== working;
+  working = strippedJunk
+    .replace(REGIONAL_SUFFIX, "")
+    .replace(SERIES_COPY_SUFFIX, "")
+    .trim();
+  const withoutGroup = working.replace(RELEASE_GROUP, "").trim();
+  if (withoutGroup) working = withoutGroup;
+
+  const dashParts = working
+    .split(/\s+[-–—]\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (dashParts.length > 1) {
+    const leading = dashParts[0].split(/\s+/).filter(Boolean).length;
+    const longestTrailing = Math.max(
+      ...dashParts.slice(1).map((part) => part.split(/\s+/).filter(Boolean).length)
+    );
+    working = leading <= 2 && longestTrailing >= 3 ? dashParts[0] : dashParts.join(" ");
+  }
+
+  working = working.replace(/\s*&\s*/g, " and ");
+  const cleaned = working.replace(/[^A-Za-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  const tokens = cleaned
+    .split(" ")
+    .filter((token) => token.length > 0 && !RELEASE_TOKENS.has(token.toLowerCase()));
+  let title = tokens.join(" ").trim() || cleaned;
+  if (hadJunkPrefix && title && !/^the\b/i.test(title)) {
+    title = `the ${title}`;
+  }
+  return { title, year };
 }
 
 // Quality is derived from file/folder names only — there is no quality column.
@@ -2861,7 +2915,19 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       </div>
 
       {selected?.kind === "movie" && (
-        <DetailModal item={selected.item} onClose={() => setSelected(null)} />
+        <DetailModal
+          item={selected.item}
+          onClose={() => setSelected(null)}
+          onMatch={
+            isAdmin && viewFilter === "unmatched"
+              ? () => {
+                  if (!selected) return;
+                  setMatchTarget({ kind: "movie", item: selected.item });
+                  setSelected(null);
+                }
+              : undefined
+          }
+        />
       )}
       {selected?.kind === "show" && selected.group.episodes.length > 0 && (
         <DetailModal
@@ -2872,6 +2938,15 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
           }
           summary={selected.group}
           onClose={() => setSelected(null)}
+          onMatch={
+            isAdmin && viewFilter === "unmatched"
+              ? () => {
+                  if (!selected || selected.kind !== "show") return;
+                  setMatchTarget({ kind: "show", group: selected.group });
+                  setSelected(null);
+                }
+              : undefined
+          }
         />
       )}
       {matchTarget && (

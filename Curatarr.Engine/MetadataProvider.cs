@@ -64,6 +64,9 @@ public interface IMetadataProvider
     Task<TitleDetails?> GetMovieDetailsAsync(int tmdbId, CancellationToken ct = default);
     Task<TitleDetails?> GetShowDetailsAsync(int tmdbId, CancellationToken ct = default);
     Task<CatalogDetails?> GetCatalogDetailsAsync(int tmdbId, MediaKind mediaType, CancellationToken ct = default);
+
+    /// <summary>Discard cached search results at the start of one scan/reconcile run.</summary>
+    void BeginSearchRun() { }
 }
 
 /// <summary>
@@ -77,6 +80,8 @@ public class TmdbMetadataProvider : IMetadataProvider
     private const string ImageBase = "https://image.tmdb.org/t/p/w500";
     private readonly HttpClient _http;
     private readonly string _apiKey;
+    private readonly Dictionary<string, IReadOnlyList<TitleSearchResult>> _searchCache = new();
+    private readonly object _searchCacheLock = new();
 
     public TmdbMetadataProvider(string apiKey, HttpClient? httpClient = null)
     {
@@ -89,6 +94,14 @@ public class TmdbMetadataProvider : IMetadataProvider
     }
 
     public string ProviderId => "tmdb";
+
+    public void BeginSearchRun()
+    {
+        lock (_searchCacheLock)
+        {
+            _searchCache.Clear();
+        }
+    }
 
     // Manual GetAsync + explicit status check (instead of GetFromJsonAsync)
     // so a failure includes TMDB's actual error body -- "Invalid API key:
@@ -120,65 +133,178 @@ public class TmdbMetadataProvider : IMetadataProvider
 
     public async Task<MovieMetadata?> SearchMovieAsync(string title, int? year, CancellationToken ct = default)
     {
-        var url = $"search/movie?api_key={_apiKey}&query={Uri.EscapeDataString(title)}"
-                   + (year is not null ? $"&year={year}" : "");
-        var result = await GetJsonOrThrowAsync<TmdbMovieSearchResponse>(url, ct);
-        var match = result?.Results?.FirstOrDefault();
-        if (match is null) return null;
+        var queries = TitleNormalizer.GenerateQueries(title);
+        foreach (var (query, fallback) in SearchQueries(queries))
+        {
+            var candidates = await SearchMovieCandidatesAsync(query, year, ct);
+            var match = fallback
+                ? candidates.FirstOrDefault(candidate => TitleNormalizer.ContainsTokens(candidate.Title, query))
+                : candidates.FirstOrDefault();
+            if (match is null) continue;
 
-        return new MovieMetadata(
-            TmdbId: match.Id,
-            Title: match.Title ?? title,
-            Year: TryParseYear(match.ReleaseDate),
-            PosterUrl: match.PosterPath is not null ? ImageBase + match.PosterPath : null,
-            Overview: match.Overview,
-            GenreIds: null, // Skip genre fetch to avoid doubling TMDB calls during scan
-            Provider: ProviderId,
-            ProviderItemId: match.Id.ToString());
+            return new MovieMetadata(
+                TmdbId: match.TmdbId,
+                Title: match.Title,
+                Year: match.Year,
+                PosterUrl: match.PosterUrl,
+                Overview: match.Overview,
+                GenreIds: null, // Skip genre fetch to avoid doubling TMDB calls during scan
+                Provider: ProviderId,
+                ProviderItemId: match.ProviderItemId);
+        }
+
+        return null;
     }
 
     public async Task<ShowMetadata?> SearchShowAsync(string title, CancellationToken ct = default)
     {
-        var url = $"search/tv?api_key={_apiKey}&query={Uri.EscapeDataString(title)}";
-        var result = await GetJsonOrThrowAsync<TmdbTvSearchResponse>(url, ct);
-        var match = result?.Results?.FirstOrDefault();
-        if (match is null) return null;
+        var queries = TitleNormalizer.GenerateQueries(title);
+        foreach (var (query, fallback) in SearchQueries(queries))
+        {
+            var candidates = await SearchShowCandidatesAsync(query, null, ct);
+            var match = fallback
+                ? candidates.FirstOrDefault(candidate => TitleNormalizer.ContainsTokens(candidate.Title, query))
+                : candidates.FirstOrDefault();
+            if (match is null) continue;
 
-        return new ShowMetadata(
-            TmdbId: match.Id,
-            Title: match.Name ?? title,
-            PosterUrl: match.PosterPath is not null ? ImageBase + match.PosterPath : null,
-            Overview: match.Overview,
-            GenreIds: null, // Skip genre fetch to avoid doubling TMDB calls during scan
-            Provider: ProviderId,
-            ProviderItemId: match.Id.ToString());
+            return new ShowMetadata(
+                TmdbId: match.TmdbId,
+                Title: match.Title,
+                PosterUrl: match.PosterUrl,
+                Overview: match.Overview,
+                GenreIds: null, // Skip genre fetch to avoid doubling TMDB calls during scan
+                Provider: ProviderId,
+                ProviderItemId: match.ProviderItemId);
+        }
+
+        return null;
     }
 
     /// <summary>Candidate list for the admin Match modal (movies + TV, ~10 total).</summary>
     public async Task<IReadOnlyList<TitleSearchResult>> SearchTitlesAsync(string query, int? year, CancellationToken ct = default)
     {
-        var encoded = Uri.EscapeDataString(query);
+        var queries = TitleNormalizer.GenerateQueries(query);
+        var found = new Dictionary<string, (TitleSearchResult Result, int Rank)>(StringComparer.OrdinalIgnoreCase);
+
+        var yearProbes = year is > 0
+            ? new int?[] { year }
+            : new int?[] { 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, null };
+
+        foreach (var searchYear in yearProbes)
+        {
+            var queriesForYear = searchYear is null || year is > 0
+                ? SearchQueries(queries)
+                : SearchQueries(queries).Where(entry => !entry.Fallback).Take(2);
+
+            foreach (var (candidateQuery, fallback) in queriesForYear)
+            {
+                var candidates = await SearchAllCandidatesAsync(candidateQuery, searchYear, ct);
+                foreach (var candidate in candidates)
+                {
+                    if (fallback && !TitleNormalizer.ContainsTokens(candidate.Title, candidateQuery))
+                    {
+                        continue;
+                    }
+
+                    var key = $"{candidate.MediaType}|{candidate.Provider ?? ProviderId}|{candidate.ProviderItemId}";
+                    var rank = TitleNormalizer.Rank(candidate.Title, candidateQuery);
+                    if (!found.TryGetValue(key, out var existing) || rank < existing.Rank)
+                    {
+                        found[key] = (candidate, rank);
+                    }
+                }
+            }
+        }
+
+        return found.Values
+            .OrderBy(entry => entry.Rank)
+            .ThenBy(entry => entry.Result.MediaType, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.Result.TmdbId)
+            .Select(entry => entry.Result)
+            .Take(10)
+            .ToList();
+    }
+
+    private static IEnumerable<(string Query, bool Fallback)> SearchQueries(TitleQuerySet queries)
+    {
+        foreach (var variant in queries.Variants.Take(4))
+        {
+            yield return (variant, false);
+        }
+        foreach (var fallback in queries.Fallbacks.Take(2))
+        {
+            yield return (fallback, true);
+        }
+    }
+
+    private async Task<IReadOnlyList<TitleSearchResult>> SearchMovieCandidatesAsync(string query, int? year, CancellationToken ct)
+    {
+        var key = $"movie|{query}|{year}";
+        var cached = ReadCache(key);
+        if (cached is not null) return cached;
+
         var yearParam = year is not null ? $"&year={year}" : "";
-        var airYearParam = year is not null ? $"&first_air_date_year={year}" : "";
-
-        var movieTask = GetJsonOrThrowAsync<TmdbMovieSearchResponse>($"search/movie?api_key={_apiKey}&query={encoded}{yearParam}", ct);
-        var tvTask = GetJsonOrThrowAsync<TmdbTvSearchResponse>($"search/tv?api_key={_apiKey}&query={encoded}{airYearParam}", ct);
-        await Task.WhenAll(movieTask, tvTask);
-        var movieResponse = await movieTask;
-        var tvResponse = await tvTask;
-
-        return (movieResponse?.Results?.Select(m => new TitleSearchResult(
+        var url = $"search/movie?api_key={_apiKey}&query={Uri.EscapeDataString(query)}{yearParam}";
+        var response = await GetJsonOrThrowAsync<TmdbMovieSearchResponse>(url, ct);
+        var results = (response?.Results ?? [])
+            .Select(m => new TitleSearchResult(
                 "Movie", m.Id, m.Title ?? query, TryParseYear(m.ReleaseDate),
                 m.PosterPath is not null ? ImageBase + m.PosterPath : null, m.Overview,
                 Provider: ProviderId, ProviderItemId: m.Id.ToString()))
-                ?? Enumerable.Empty<TitleSearchResult>())
-            .Concat(tvResponse?.Results?.Select(t => new TitleSearchResult(
+            .Cast<TitleSearchResult>()
+            .ToList();
+        WriteCache(key, results);
+        return results;
+    }
+
+    private async Task<IReadOnlyList<TitleSearchResult>> SearchShowCandidatesAsync(string query, int? year, CancellationToken ct)
+    {
+        var key = $"show|{query}|{year}";
+        var cached = ReadCache(key);
+        if (cached is not null) return cached;
+
+        var yearParam = year is > 0 ? $"&first_air_date_year={year}" : string.Empty;
+        var url = $"search/tv?api_key={_apiKey}&query={Uri.EscapeDataString(query)}{yearParam}";
+        var response = await GetJsonOrThrowAsync<TmdbTvSearchResponse>(url, ct);
+        var results = (response?.Results ?? [])
+            .Select(t => new TitleSearchResult(
                 "Show", t.Id, t.Name ?? query, TryParseYear(t.FirstAirDate),
                 t.PosterPath is not null ? ImageBase + t.PosterPath : null, t.Overview,
                 Provider: ProviderId, ProviderItemId: t.Id.ToString()))
-                ?? Enumerable.Empty<TitleSearchResult>())
-            .Take(10)
+            .Cast<TitleSearchResult>()
             .ToList();
+        WriteCache(key, results);
+        return results;
+    }
+
+    private async Task<IReadOnlyList<TitleSearchResult>> SearchAllCandidatesAsync(string query, int? year, CancellationToken ct)
+    {
+        var key = $"all|{query}|{year}";
+        var cached = ReadCache(key);
+        if (cached is not null) return cached;
+
+        var movieTask = SearchMovieCandidatesAsync(query, year, ct);
+        var showTask = SearchShowCandidatesAsync(query, year, ct);
+        await Task.WhenAll(movieTask, showTask);
+        var results = (await movieTask).Concat(await showTask).ToList();
+        WriteCache(key, results);
+        return results;
+    }
+
+    private IReadOnlyList<TitleSearchResult>? ReadCache(string key)
+    {
+        lock (_searchCacheLock)
+        {
+            return _searchCache.TryGetValue(key, out var cached) ? cached : null;
+        }
+    }
+
+    private void WriteCache(string key, IReadOnlyList<TitleSearchResult> results)
+    {
+        lock (_searchCacheLock)
+        {
+            _searchCache[key] = results;
+        }
     }
 
     public async Task<TitleDetails?> GetMovieDetailsAsync(int tmdbId, CancellationToken ct = default)

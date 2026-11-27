@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Curatarr.Engine.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -159,6 +160,123 @@ public partial class LibraryScanner
             ? (null, null)
             : (meta.Provider ?? (meta.TmdbId > 0 ? "tmdb" : null),
                meta.ProviderItemId ?? (meta.TmdbId > 0 ? meta.TmdbId.ToString() : null));
+
+    public const int MaxReconcileTitles = 20;
+
+    public sealed record ScanReconcileResult(int MatchedRows, int SkippedRows, int DistinctTitles);
+
+    /// <summary>
+    /// Reconsiders unmatched rows after a scan. Only exact normalized matches with a
+    /// single plausible candidate are applied; manual matches are never changed.
+    /// </summary>
+    public async Task<ScanReconcileResult> ReconcileAsync(
+        CuratarrDbContext db,
+        IReadOnlyList<IMetadataProvider> providers,
+        ILogger logger,
+        CancellationToken ct = default)
+    {
+        foreach (var provider in providers) provider.BeginSearchRun();
+
+        var rows = await db.SourceItems
+            .Where(x => !x.ManuallyMatched && (x.TmdbId == null || x.TmdbId <= 0))
+            .ToListAsync(ct);
+
+        var groups = rows
+            .Select(row => new
+            {
+                Row = row,
+                Key = TitleNormalizer.Normalize(row.MediaType == MediaKind.Movie ? row.Title : row.ShowTitle ?? row.Title)
+            })
+            .Where(x => !string.IsNullOrWhiteSpace(x.Key))
+            .GroupBy(x => x.Key, StringComparer.Ordinal)
+            .Take(MaxReconcileTitles)
+            .ToList();
+
+        var matchedRows = 0;
+        var skippedRows = 0;
+
+        foreach (var group in groups)
+        {
+            var representative = group.First();
+            var year = group.Select(x => x.Row.Year).FirstOrDefault(y => y is > 0);
+            var queries = TitleNormalizer.GenerateQueries(group.Key);
+
+            var candidates = new List<TitleSearchResult>();
+            var seen = new HashSet<(string MediaType, string Provider, string ProviderItemId)>();
+            foreach (var provider in providers)
+            {
+                IReadOnlyList<TitleSearchResult> found;
+                try
+                {
+                    found = await provider.SearchTitlesAsync(queries.Primary, year, ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Reconcile search failed for '{Title}' via {Provider}", group.Key, provider.ProviderId);
+                    continue;
+                }
+
+                foreach (var candidate in found)
+                {
+                    var providerId = candidate.Provider ?? provider.ProviderId;
+                    var itemId = candidate.ProviderItemId ?? (candidate.TmdbId > 0 ? candidate.TmdbId.ToString() : providerId);
+                    if (seen.Add((candidate.MediaType, providerId, itemId))) candidates.Add(candidate);
+                }
+            }
+
+            var plausible = candidates
+                .Where(c => c.TmdbId > 0 && c.MediaType == representative.Row.MediaType.ToString())
+                .Where(c => TitleNormalizer.Normalize(c.Title) == group.Key)
+                .Where(c => year is null || c.Year is null || c.Year == year)
+                .GroupBy(c => c.TmdbId)
+                .ToList();
+
+            if (plausible.Count != 1)
+            {
+                skippedRows += group.Count();
+                continue;
+            }
+
+            var winner = plausible[0].OrderBy(c => TitleNormalizer.Rank(TitleNormalizer.Normalize(c.Title), group.Key))
+                .ThenBy(c => c.Provider, StringComparer.Ordinal)
+                .First();
+            var (providerName, providerItemId) = ProviderFields(new MovieMetadata(
+                winner.TmdbId, winner.Title, winner.Year, winner.PosterUrl, winner.Overview,
+                null, winner.Provider, winner.ProviderItemId));
+
+            foreach (var entry in group)
+            {
+                var row = entry.Row;
+                if (row.ManuallyMatched || row.TmdbId is > 0)
+                {
+                    skippedRows++;
+                    continue;
+                }
+
+                row.TmdbId = winner.TmdbId;
+                row.MetadataProvider = providerName;
+                row.ProviderItemId = providerItemId;
+                row.PosterUrl = winner.PosterUrl;
+                row.Overview = winner.Overview;
+                row.Title = winner.Title;
+                row.ShowTitle = winner.Title;
+                row.GenreIds = null;
+                row.Rating = null;
+                row.ProductionCompanies = null;
+                row.Networks = null;
+                row.Director = null;
+                row.Creators = null;
+                row.Cast = null;
+                matchedRows++;
+            }
+        }
+
+        if (matchedRows > 0) await db.SaveChangesAsync(ct);
+        logger.LogInformation("Scan reconcile matched {Matched} row(s) across {Titles} title(s); skipped {Skipped}",
+            matchedRows, groups.Count, skippedRows);
+        return new ScanReconcileResult(matchedRows, skippedRows, groups.Count);
+    }
 
     private async Task<List<SourceItem>> ScanMoviesAsync(
         SourceRoot root, DirectoryInfo rootDir, IReadOnlyList<IMetadataProvider> providers,

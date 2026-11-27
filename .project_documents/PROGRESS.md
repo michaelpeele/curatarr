@@ -1762,3 +1762,39 @@
 
 ### Outstanding
 - (none blocking — API healthcheck fixed 2026-11-14; `ts-curatarr` running 26h+)
+
+## Unmatched-show matching and scan self-correction — implementation verification 2026-11-27
+
+### Code and build
+- Added deterministic title normalization, fuzzy match discovery, scan reconcile, and manual-match protection.
+- Added `ScanAutoMatched` and `ScanDetailsBackfilled` activity records after scan merge.
+- Added Match action for admins when details are unavailable.
+- `DetailsBackfill.Pending` now skips rows with `ManuallyMatched = true`.
+- `docker compose build api web` and `docker compose build --no-cache api web` both completed with `Image curatarr-api:latest Built` and `Image curatarr-web:latest Built`.
+
+### Commands and results
+- SDK tests: `docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo`
+  - Final result: `Passed!  - Failed:     0, Passed:   189, Skipped:     0, Total:   189`.
+  - Baseline was 143 tests with 141 passing; new normalization, reconcile, and backfill tests are green.
+- Sandbox gate: `scripts/promote.sh --sandbox-only`
+  - Final run with default admin after the seeded DB copy passed `sandbox smoke: OK`, zero-write guard, wizard gate (`isBootstrapped=true`, guard 400 `Admin user already exists`), and `Sandbox verification PASSED.`
+  - Sandbox stopped at manual verification; no prod promotion was run.
+- Wizard-only API suite: `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh`
+  - Passed with bootstrapped `{"isBootstrapped":true}` and guard 400 `Admin user already exists. Use the normal login flow.`
+- Served web bundle: `assets/index-C6ziJWd5.js`, `assets/index-fENfh4zq.css`.
+
+### Sandbox verification
+- Sandbox volume was reseeded from a read-only prod DB copy plus WAL/SHM because `scripts/sandbox-seed.sh` copies only the main DB file and left the sandbox with stale probe rows. Prod volume was mounted read-only and was not changed.
+- Four target groups were matched through `/api/metadata/match`:
+  - `Hunted (US)`: 5 rows -> TMDB TV `69828` (`Hunted`).
+  - `Opal Hunters - Red Dirt Roadtrip`: 12 rows -> TMDB TV `207765` (`Opal Hunters: Red Dirt Road Trip`).
+  - `Pickle and Peanut`: 80 rows -> TMDB TV `62853` (`Pickle & Peanut`).
+  - Warning-prefix `LOWDOWN` folder: 8 rows -> TMDB TV `273247` (`The Lowdown`).
+- All 105 affected rows have positive `TmdbId`, poster URL, overview, and normalized title.
+- `/api/source-item-details?id=<id>` returned `available=true` for representatives of all four groups.
+- `Peele's Kids TV Shows` (`8fd77082-98f7-45d5-9dcd-dba99d4e662c`) has 10 `VirtualLibraryItems` members; all 10 still have positive `TmdbId`, poster, overview, and genres.
+- Backrooms show rows remain unmatched: 18 rows under `Backrooms/Season 1/...` have `tmdbId=null`. One separate movie row `Backrooms (2026)` has TMDB id `1083381` and was not part of the show group.
+- Browser/UI check blocked: the paired browse extension reported `connected:false` / `paired-offline`. Unmatched-filter display, Match modal prefill, and the DetailModal Match button need manual browser verification after reconnecting the paired browser.
+
+### Promotion status
+- Prod was not touched. No full promotion and no `--prod-only` promotion were run.

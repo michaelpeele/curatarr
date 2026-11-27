@@ -886,16 +886,23 @@ app.MapGet("/api/metadata/search", async (
     // Dedup per provider+item id: TVDB ids and TMDB ids are separate id
     // spaces, and TVDB candidates carry TmdbId 0.
     var seen = new HashSet<(string MediaType, string Provider, string ProviderItemId)>();
+    var yearProbes = year is > 0
+        ? new int?[] { year }
+        : new int?[] { 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, null };
     foreach (var provider in providers)
     {
         try
         {
-            foreach (var candidate in await provider.SearchTitlesAsync(query.Trim(), year, ct))
+            provider.BeginSearchRun();
+            foreach (var probeYear in yearProbes)
             {
-                var providerId = string.IsNullOrEmpty(candidate.Provider) ? provider.ProviderId : candidate.Provider!;
-                var itemId = candidate.ProviderItemId ?? (candidate.TmdbId > 0 ? candidate.TmdbId.ToString() : providerId);
-                if (seen.Add((candidate.MediaType, providerId, itemId)))
-                    results.Add(candidate);
+                foreach (var candidate in await provider.SearchTitlesAsync(query.Trim(), probeYear, ct))
+                {
+                    var providerId = string.IsNullOrEmpty(candidate.Provider) ? provider.ProviderId : candidate.Provider!;
+                    var itemId = candidate.ProviderItemId ?? (candidate.TmdbId > 0 ? candidate.TmdbId.ToString() : providerId);
+                    if (seen.Add((candidate.MediaType, providerId, itemId)))
+                        results.Add(candidate);
+                }
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -1002,7 +1009,7 @@ app.MapPost("/api/metadata/match", async (
 // Safe to call repeatedly -- matches by the scanner's stable id
 // (rootId:relativePath), so re-scanning updates existing rows (in case
 // metadata changed) rather than duplicating them.
-app.MapPost("/api/scan", async (CuratarrDbContext db, LibraryScanner scanner, IHubContext<ScanHub> hub, ScanControlService scanControl, IActivityRecorder activity, ScanRequest? req) =>
+app.MapPost("/api/scan", async (CuratarrDbContext db, LibraryScanner scanner, IHubContext<ScanHub> hub, ScanControlService scanControl, IActivityRecorder activity, IMetadataProvider metadata, ILogger<Program> logger, ScanRequest? req) =>
 {
     // Optional library scope: scan only roots whose MediaType matches the
     // selected library's type. No body / no id keeps the legacy all-roots scan.
@@ -1811,7 +1818,7 @@ public static class DetailsBackfill
 
     /// <summary>Items still missing at least one detail column.</summary>
     public static IQueryable<SourceItem> Pending(CuratarrDbContext db) =>
-        db.SourceItems.Where(i => i.TmdbId != null &&
+        db.SourceItems.Where(i => !i.ManuallyMatched && i.TmdbId != null &&
             (i.GenreIds == null || i.GenreIds == "" ||
              i.Rating == null ||
              i.Cast == null ||

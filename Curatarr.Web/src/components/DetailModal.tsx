@@ -7,10 +7,12 @@ export function DetailModal({
   item,
   summary,
   onClose,
+  onMatch,
 }: {
   item: SourceItem;
   summary?: ShowGroup;
   onClose: () => void;
+  onMatch?: () => void;
 }) {
   const { isCompact } = useViewport();
   const [details, setDetails] = useState<TitleDetails | null>(null);
@@ -120,9 +122,23 @@ export function DetailModal({
           {loading && <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>Loading details...</p>}
 
           {!loading && details?.available === false && (
-            <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-              {summary?.overview ?? item.overview ?? "No additional details available for this title."}
-            </p>
+            <>
+              <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
+                {summary?.overview ?? item.overview ?? "No additional details available for this title."}
+              </p>
+              {onMatch && (
+                <button
+                  className="modal-button modal-button-primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMatch();
+                  }}
+                  style={{ marginTop: "12px" }}
+                >
+                  Match
+                </button>
+              )}
+            </>
           )}
 
           {!loading && details?.available && (
