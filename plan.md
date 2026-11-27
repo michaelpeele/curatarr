@@ -53,7 +53,7 @@ Match wiring consumes the finished chain.
 
 - [x] Pin the multiselect bulk bar (Bug #6) — see [PLAN-looparr-grid.md](.project_documents/PLAN-looparr-grid.md#bug-6--multiselect-bulk-bar-scrolls-away) [sprint:grid]
 - [x] Add a Sync control to the Rules page — see [PLAN-looparr-grid.md](.project_documents/PLAN-looparr-grid.md#rules-page-sync-control) [sprint:grid]
-- [ ] Ship the bug report button and report intake — see [PLAN-looparr-grid.md](.project_documents/PLAN-looparr-grid.md#bug-report-button) [sprint:grid]
+- [x] Ship the bug report button and report intake — see [PLAN-looparr-grid.md](.project_documents/PLAN-looparr-grid.md#bug-report-button) [sprint:grid]
 - [ ] (validation: Frontend) [Frontend] Validation [sprint:grid]
 
 ## Sprint: test hardening — sprint:tests

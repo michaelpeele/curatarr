@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, setUnauthorizedHandler, Me, VirtualLibrary, MembershipRole, MediaKind } from "./api/client";
 import { PosterGrid } from "./components/PosterGrid";
-import { Sidebar, ViewKey } from "./components/Sidebar";
+import { Sidebar, ViewKey, PAGE_LABELS_BY_KEY } from "./components/Sidebar";
+import { BugReportButton } from "./components/BugReportButton";
+import { BugReportPanel } from "./components/BugReportPanel";
 import { BottomBar } from "./components/BottomBar";
 import { SourcesPage } from "./components/SourcesPage";
 import { LibrariesPage } from "./components/LibrariesPage";
@@ -256,6 +258,8 @@ function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
       setView("library");
   }, [isAdmin, view]);
   const { isMobile } = useViewport();
+  const [bugPanelOpen, setBugPanelOpen] = useState(false);
+  const bugButtonRef = useRef<HTMLDivElement>(null);
 
   const [libraries, setLibraries] = useState<(VirtualLibrary & { myRole?: MembershipRole })[]>([]);
   const [librariesVersion, setLibrariesVersion] = useState(0);
@@ -339,7 +343,13 @@ function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
     <div style={{ display: "flex", height: "100vh", position: "relative" }}>
       <Sidebar active={view} onChange={setView} isAdmin={isAdmin} />
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, paddingBottom: isMobile ? "72px" : 0 }}>
-        <main style={{ flex: 1, overflowY: "auto", padding: "1.5rem" }}>
+        <div style={{ flex: "0 0 auto", height: "50px", display: "flex", alignItems: "center", borderBottom: "1px solid var(--border)" }}>
+          <BugReportButton
+            onClick={() => setBugPanelOpen(true)}
+            buttonRef={bugButtonRef}
+          />
+        </div>
+        <main id="app-content" style={{ flex: 1, overflowY: "auto", padding: "1.5rem" }}>
           {view === "library" && (
             <PosterGrid
               libraryId={selectedLibraryId}
@@ -418,6 +428,13 @@ function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
           }}
         />
       </div>
+      {bugPanelOpen && (
+        <BugReportPanel
+          currentPage={PAGE_LABELS_BY_KEY[view]}
+          onClose={() => setBugPanelOpen(false)}
+          buttonRef={bugButtonRef}
+        />
+      )}
     </div>
   );
 }

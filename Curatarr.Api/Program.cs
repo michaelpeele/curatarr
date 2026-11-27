@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -116,6 +118,22 @@ builder.Services.ConfigureApplicationCookie(options =>
 });
 
 builder.Services.AddAuthorization();
+
+// Bug reports: 10 submissions/hour per signed-in user, or per IP when anonymous.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy<string>(BugReportEndpoints.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.User?.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromHours(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0,
+            }));
+});
 
 // TMDB is optional -- set it via `dotnet user-secrets set Tmdb:ApiKey "..."` or
 // the Tmdb__ApiKey environment variable. Without a key, scanning still works,
@@ -241,6 +259,7 @@ app.Lifetime.ApplicationStopping.Register(logBroadcaster.Dispose);
 await SeedAsync(app.Services);
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapHub<ScanHub>("/hubs/scan");
@@ -268,6 +287,7 @@ app.MapLibraryRuleEndpoints(); // Sprint 6 #1: per-library automatic rules
 app.MapActivityEndpoints(); // Sprint 5 #1: Activity feed + scan status
 app.MapLogEndpoints();       // Sprint 5 #2: Logs ring + config
 app.MapMetadataProviderEndpoints(); // Settings: metadata provider priority
+app.MapBugReportEndpoints(); // Header: bug report intake
 
 // =========================================================================
 // Auth

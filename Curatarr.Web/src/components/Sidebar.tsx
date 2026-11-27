@@ -43,6 +43,12 @@ const SETTINGS_CHILDREN: NavItem[] = [
   { key: "settings-metadata-providers", label: "Metadata Providers", icon: "🧩", adminOnly: true },
 ];
 
+export const PAGE_LABELS: string[] = [...TOP_ITEMS, ...SETTINGS_CHILDREN].map((item) => item.label);
+
+export const PAGE_LABELS_BY_KEY: Record<ViewKey, string> = Object.fromEntries(
+  [...TOP_ITEMS, ...SETTINGS_CHILDREN].map((item) => [item.key, item.label]),
+) as Record<ViewKey, string>;
+
 export function Sidebar({
   active,
   onChange,

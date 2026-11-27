@@ -496,6 +496,17 @@ export const api = {
 
   me: () => request<Me>("/api/me"),
 
+  submitBugReport: (input: {
+    page: string;
+    details: string;
+    screenshot?: string | null;
+    capturedAt?: string | null;
+  }) =>
+    request<{ ok: boolean; id: string }>("/api/bug-reports", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
   listSourceItems: (libraryId?: string | null, signal?: AbortSignal) =>
     request<SourceItem[]>(
       libraryId ? `/api/source-items?libraryId=${encodeURIComponent(libraryId)}` : "/api/source-items",

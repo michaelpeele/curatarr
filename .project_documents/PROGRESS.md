@@ -843,7 +843,7 @@
   - Modal starts at `Choose a library…` with both actions disabled; selecting a
     writable library enables them and loads state via GET `/approved-item-ids` +
     `/hidden-items` only. Admin saw both sandbox libraries in the picker. Viewer
-    path verified in-browser with `test-user@example.com` / `Passw0rd!123`: the Calendar
+    path verified in-browser with `test-user@example.com` using the documented test password: the Calendar
     library selector offered only `All libraries`, clicking a card opened the modal,
     and it showed only `You do not have a library you can change. Ask an
     administrator for access.` (no picker, no actions). Owner/Curator allowance is
@@ -1799,6 +1799,72 @@
 ### Promotion status
 - Prod was not touched. No full promotion and no `--prod-only` promotion were run.
 
+## Pin the multiselect bulk bar (Bug #6) — implementation verification 2026-11-27
+
+### Code and build
+- Pinned the bulk bar directly below the sticky filter toolbar in `PosterGrid.tsx`. The toolbar is
+  measured with a callback ref, `ResizeObserver`, and a `resize` fallback. The sticky offset is the
+  measured toolbar height minus the current `1.5rem` top offset.
+- Bulk bar uses `position: sticky`, explicit `zIndex: 11`, opaque `var(--surface-card)`,
+  `1px solid var(--border)`, small shadow, and the existing `var(--radius)`. Mobile bulk controls
+  use a local style with `minHeight: 44px` and `minWidth: 44px`; shared `toolbarButtonStyle` is
+  unchanged. Entering Multiselect closes open filter dropdowns.
+- Selection semantics are unchanged: `renderEntryKey`/`libraryEntryKey()` keys, Select all over
+  `visibleEntries`, Clear, Mark/Hide selects and pending rules, Cancel, disabled Apply logic, one
+  summary toast, and `applyBulk()` batching (representative id for Mark, all episode ids for Hide,
+  pending states waiting for Sync).
+
+### Commands and results
+- `docker compose build web` passed. `tsc -b && vite build` green; assets
+  `dist/assets/index-fENfh4zq.css` and `dist/assets/index-rXfrxOik.js` (401.39 kB, gzip 111.70 kB).
+  Only the known @microsoft/signalr `/*#__PURE__*/` warnings were emitted.
+- `docker compose run --rm --no-deps web nginx -t` passed (`syntax is ok`, `test is successful`).
+- `scripts/promote.sh --sandbox-only` passed: rebuilt api + web, recreated
+  `curatarr-sandbox-api`/`curatarr-sandbox-web`, `sandbox smoke: OK`, guard-only WIZARD_ONLY passed,
+  and stopped at sandbox for manual web/UI verification.
+- `http://localhost:5001/api/bootstrapped` returned `{"isBootstrapped":true}`.
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` passed section 0: bootstrapped `true`,
+  guard `400` with `Admin user already exists. Use the normal login flow.`
+- Served bundle hash:
+  `curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o 'assets/index-[^"]*'` returned
+  `assets/index-rXfrxOik.js` and `assets/index-fENfh4zq.css`, matching the build output.
+- Browser verification used Playwright at `http://localhost:5174/?v=1795771487463`; the paired browse
+  extension was offline (`connected:false` / `paired-offline`). Sandbox login used the documented
+  admin account.
+
+### Browser/DOM evidence
+- Mobile 390x844: 3-column grid (`gridTemplateColumns:94.6562px 94.6719px 94.6562px`). Entering
+  Multiselect with an open filter dropdown closed the dropdown. After Select all and long scroll
+  (`main.scrollTop=5292`, `scrollHeight=11615`, `clientHeight=772`), count stayed `60 selected`.
+- Mobile toolbar rect `{x:24,y:0,width:316,height:163,bottom:163}`, computed
+  `position:sticky`, `top:-24px`, `zIndex:10`, `backgroundColor:rgb(247, 239, 221)`. Bulk bar inline
+  `top:139px`; rect after scroll `{x:24,y:163,width:316,height:218,bottom:381}`, computed
+  `position:sticky`, `zIndex:11`, `backgroundColor:rgb(255,255,255)`, `backgroundImage:none`,
+  `boxShadow:rgba(0,0,0,0.15) 0px 4px 12px 0px`, `border:1px solid rgb(220,211,194)`,
+  `borderRadius:8px`. Gap below toolbar was `0`, with no toolbar or BottomBar overlap.
+- Mobile BottomBar rect `{x:0,y:764,width:390,height:80,bottom:844}`, computed `position:fixed`,
+  `zIndex:900`, `backgroundColor:rgb(247,239,221)`; unchanged. `hitAtBarCenter` returned the bulk
+  bar DIV. Card overlay checkboxes use `zIndex:3`; no modal or dropdown was open.
+- Mobile bulk controls computed `minHeight:44px`, `minWidth:44px`, with actual heights `44px`
+  (Select all `69.3125`, Clear `48.046875`, Cancel `57.359375`, Apply `51.359375`, selects `100`).
+  While pinned, Clear changed `60 selected` to `0 selected`; Select all again selected `120` after
+  more entries lazy-loaded. Bar stayed at `top:163` with Apply disabled and no toolbar overlap.
+- Desktop 1440x900: after scroll (`main.scrollTop=5535`, `scrollHeight=9449`, `clientHeight=845`),
+  toolbar rect `{x:214,y:0,width:1176,height:79,bottom:79}`, computed `zIndex:10`; bulk bar inline
+  `top:55px`, rect `{x:214,y:79,width:1176,height:45,bottom:124}`, computed `position:sticky`,
+  `zIndex:11`, opaque `rgb(255,255,255)`. Gap below toolbar was `0`, no toolbar overlap, and
+  `hitAtBarCenter` returned a SELECT inside the bar. Desktop BottomBar rect
+  `{x:214,y:858,width:469.265625,height:30,bottom:888}` did not overlap.
+- Apply gating was checked without mutating the sandbox library: Mark `none` -> Apply disabled;
+  Mark `mark` -> Apply enabled; back to `none` -> Apply disabled. `applyBulk()` source remained
+  unchanged and still batches Mark/Hide as described above.
+- Console result: one pre-existing `[ERROR] Failed to load resource: the server responded with a
+  status of 401 (Unauthorized) @ http://localhost:5174/api/me:1` from the initial unauthenticated
+  load. Count stayed at 1 error / 0 warnings through all interactions; no new console errors.
+
+### Promotion status
+- Prod was not touched. No full promotion and no `--prod-only` promotion were run.
+
 ## Add a Sync control to the Rules page — implementation verification 2026-11-27
 
 ### Build and sandbox
@@ -1854,4 +1920,118 @@
   (copy, delete, checkpoint, copy back, chown `app:app`, restart) so `Created` could be observed.
 
 ### Promotion status
+- Prod was not touched. No full promotion and no `--prod-only` promotion were run.
+
+## Bug report button and report intake — implementation verification 2026-11-27
+
+### Code and build
+
+- Web: added `html2canvas@^1.4.1`. `Sidebar.tsx` exports `PAGE_LABELS` and
+  `PAGE_LABELS_BY_KEY` derived from the existing nav items; exactly 13 friendly labels are sent.
+  `App.tsx` gained a 50 px slim header row above `<main id="app-content">`; existing `<main>` style
+  stayed `flex:1; overflowY:auto; padding:1.5rem`, so page geometry is unchanged. Button and panel
+  live outside `<main>` and are excluded from capture by construction.
+- `BugReportButton.tsx`: real `<button type="button">` with `title` and `aria-label` exactly
+  `Report a bug`, inline 18 px pixel-art SVG, `fill="currentColor"`, `aria-hidden="true"`,
+  `shapeRendering="crispEdges"`; theme tokens only.
+- `BugReportPanel.tsx`: heading `Report a bug`, `Page` select driven by `PAGE_LABELS` and
+  defaulted to the current `ViewKey` label, `Details` textarea capped at 4000 chars, real
+  `Send report`/`Cancel` buttons. Closes on outside click, Escape, Cancel and successful submit.
+  Shows success/error via `useToast`. `Send report` disables while submitting or when Details is
+  empty.
+- `bugCapture.ts`: dynamic `html2canvas` import against `main#app-content`, `useCORS:true`,
+  `backgroundColor:null`, scale capped at 1.5, output width capped at 1280 px, JPEG quality 0.7,
+  decoded size capped at 1 MB. Capture failure or tainted canvas returns `null`; the caller then
+  prepends `screenshot unavailable` to `details` and submits text-only.
+- API: `BugReportEndpoints.cs` maps `POST /api/bug-reports`, requires any authenticated role,
+  applies the `bug-reports` rate-limit policy, validates exact friendly page labels, trims and caps
+  details at 4000 chars, accepts only `data:image/jpeg;base64,` screenshots with a base64-length
+  guard and 1 MB decoded cap, and ignores malformed `capturedAt` (stored as null). Actor comes from
+  `ActivityRecorder.ActorFrom(context.User)`. Reports are stored under
+  `Path.Combine(app.Environment.ContentRootPath,"bug-reports")`: JSON metadata plus a separate
+  `<id>.jpg` when capture succeeded. One `IActivityRecorder.Record(ActivityCategory.User,
+  "BugReportSubmitted", actor, detail)` call follows each accepted store. No read endpoint exists;
+  file review on `/app/data/bug-reports` is the admin surface. Matching uses exact case-sensitive
+  labels; `Models.cs` needed no change.
+- `Program.cs`: registers the fixed-window rate limiter (10/hour, partition by authenticated user
+  else remote IP, `429` rejection, no queue), calls `app.UseRateLimiter()` after
+  `UseAuthentication()` and before `UseAuthorization()`, and maps `app.MapBugReportEndpoints()`.
+
+### Commands and results
+
+- `npm install html2canvas` inside `Curatarr.Web`: 5 packages added, 95 audited; `package.json`
+  and `package-lock.json` updated.
+- `docker compose build api web` PASSED. Web gate `tsc -b && vite build` emitted
+  `dist/assets/index-C71ayPPX.js` (409.45 kB, gzip 110.72 kB),
+  `dist/assets/index-fENfh4zq.css` (2.53 kB, gzip 1.00 kB) and
+  `dist/assets/html2canvas.esm-CBrSDip1.js` (201.42 kB, gzip 67.16 kB). Only the known
+  `@microsoft/signalr` `/*#__PURE__*/` annotation warnings appeared.
+- Unit suite (SDK container, per TESTING.md):
+  `docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo`
+  -> `Passed! - Failed: 0, Passed: 228, Skipped: 0, Total: 228, Duration: 5 s -
+  Curatarr.Tests.dll (net10.0)`. New `BugReportValidationTests.cs` covers all 13 labels, exact-case
+  rejection, details cap/whitespace, screenshot MIME/size validation, `capturedAt` parsing, one
+  activity event per accepted submission and zero on invalid submission.
+- `scripts/promote.sh --sandbox-only` PASSED at `2026-11-27T10:31:55Z`: sandbox rebuilt/recreated
+  from the new images, `sandbox smoke: OK`, `/api/bootstrapped` returned
+  `{"isBootstrapped":true}`, one-shot guard returned `400`, script stopped at sandbox.
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` PASSED (wizard gate only).
+- Served bundle:
+  `curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o 'assets/index-[^"]*'` returned
+  `assets/index-C71ayPPX.js` and `assets/index-fENfh4zq.css`, matching the build output.
+
+### Browser/DOM evidence
+
+- Playwright (standalone Chromium; paired browse extension was offline) on the cache-busted sandbox
+  page `http://localhost:5174/?v=1795775565909` and later `?v=1795775736979`, authenticated as
+  `michael.peele@gmail.com`.
+- `button[aria-label="Report a bug"]` present on Library, Calendar, Rules, Activity, Logs and
+  other pages; `title` and `aria-label` both exactly `Report a bug`; inline SVG present. Header row
+  height was `50px`; `<main id="app-content">` top equalled the header bottom; computed main padding
+  stayed `24px`. Sticky filter toolbar, multiselect bulk bar and `BottomBar` retained their
+  existing geometry; no overlap was observed.
+- Panel open showed heading `Report a bug`, exactly 13 friendly options (Library, Calendar,
+  Account, Sources, Libraries, Rules, Users, Path Mappings, Server, Plex, Activity, Logs, Metadata
+  Providers), selected value matching the current page (`Library`, `Calendar`, `Rules`, `Logs`,
+  `Activity` checked), Details textbox, Cancel and Send report. Send report was disabled while
+  Details was empty.
+- Outside-click close verified by clicking the sidebar Library button while the panel was open;
+  Escape close verified with a fresh snapshot after reopening; Cancel closed without sending.
+- Successful submit on Library used Details `Sandbox bug report with screenshot.`. Network showed
+  `POST /api/bug-reports => 200 OK`; toast read `Bug report sent.`; panel closed. Sandbox volume
+  `curatarr-sandbox-data:/data/bug-reports/` contained
+  `20261127-103434-463e10dea25246fd8a2f04135d8f5c55.json` (345 B) and matching `.jpg` (48.4K).
+  Stored JSON fields: id `463e10dea25246fd8a2f04135d8f5c55`, page `Library`, details as entered,
+  submittedBy `michael.peele@gmail.com`, submittedAt `2026-11-27T10:34:34.9634364+00:00`,
+  capturedAt `2026-11-27T10:34:34.702+00:00`, captureNote null, screenshot file name recorded.
+- Capture-unavailable path was forced by aborting the `html2canvas` chunk once before a
+  cache-busted reload. Submitting Details `fallback note check` produced toast `Bug report sent.`,
+  panel closed, and captured POST body
+  `{"page":"Library","details":"screenshot unavailable\nfallback note check","capturedAt":"2026-11-27T10:35:38.469Z"}`
+  with no screenshot field.
+- Activity page showed exactly two `BugReportSubmitted` events, both category `User`, actor
+  `michael.peele@gmail.com`: `Library: screenshot unavailable fallback note check` and
+  `Library: Sandbox bug report with screenshot.`
+- Accumulated browser console: 11 errors, 0 warnings. All were external TMDB image CORS failures,
+  html2canvas image-load messages, and deliberate aborted POST/chunk from the fallback test. No
+  application exception or console warning appeared.
+
+### API abuse checks
+
+- Admin login via `POST /api/auth/login` with `michael.peele@gmail.com` using the documented sandbox password returned
+  `200`. Forged `POST /api/bug-reports` bodies all returned `400`: unknown label `library` ->
+  `Unknown page label.`; 4001-char details -> `Details must be at most 4000 characters.`;
+  `data:image/png;base64,...` and a >1 MB decoded JPEG data URL ->
+  `Screenshot must be a JPEG data URL of at most 1 MB.`
+- Fifteen valid posts returned `200 200 200 200 429 429 429 429 429 429 429 429 429 429 429`;
+  earlier browser submissions had already consumed part of the 10/hour user partition.
+- `GET /api/bug-reports` returned `405` because only POST is mapped. No read/review surface exists
+  for any role; a Viewer account was not separately exercised because there is no reader endpoint
+  to gate. Reports remain admin-reviewable on the app-data volume only.
+
+### Not verified
+
+- A fresh reload attempt with `?v=${Date.now()}` followed by `browser_wait_for({text:'Report a bug'})`
+  timed out after 10 s. Earlier cache-busted pages had already verified the button, so this is not
+  treated as a feature failure.
 - Prod was not touched. No full promotion and no `--prod-only` promotion were run.
