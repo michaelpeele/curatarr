@@ -2098,3 +2098,144 @@ corrected count (60 cards / `60 selected` at selection time) passes.
   timed out after 10 s. Earlier cache-busted pages had already verified the button, so this is not
   treated as a feature failure.
 - Prod was not touched. No full promotion and no `--prod-only` promotion were run.
+
+## Path mapping + SignalR scan progress coverage — 2026-11-27
+
+Task: `plan.md` "Cover path mapping and SignalR scan progress"
+([PLAN-looparr-tests.md](PLAN-looparr-tests.md#path-mapping-and-signalr-progress)).
+Test-only change; no product code touched.
+
+### What changed
+
+- `test-scan-pipeline.sh` (rewritten):
+  - Prod guard: defaults to `BASE=http://localhost:5001` and **refuses to run
+    against port 5000** (prod) with exit 2 unless
+    `CURATARR_TEST_ALLOW_PROD_PORT=1` is set deliberately. `test-signalr-scan.sh`
+    carries the same guard.
+  - Disk layout matches what the sandbox API container actually sees: source
+    files under the container's `/media` (host `MEDIA_HOST_DIR`, default
+    `/Volumes/data`), virtual-library output inside the container's `/tmp`
+    (its `/output` mount is root-owned and not writable by the app user,
+    uid 1654), verified via `docker exec readlink` on
+    `API_CONTAINER` (default `curatarr-sandbox-api`; set `API_CONTAINER=""`
+    to verify on the host filesystem instead, for a locally `dotnet run` API).
+  - New path-mapping sections: creates TWO overlapping mappings that both match
+    the source target path with different `FromPrefix` lengths — A (short)
+    `$TEST_ROOT -> $TEST_ROOT/mapped-short` and B (long)
+    `$SOURCE_DIR -> $TEST_ROOT/mapped-long` — approves, reconciles, and asserts
+    the created symlink's `readlink` equals `mapped-long` + the relative path
+    (longest prefix wins, shadowing the pre-existing sandbox `/media ->
+    /mnt/data` mapping) and is NOT the raw container path. The suite FAILS if
+    the target stops resolving through the longest prefix or through any
+    mapping.
+  - Stale-target probe (observation, not a gate): deletes the longer mapping B
+    and re-reconciles, then prints the observed target.
+  - Cleanup trap: on ANY exit (including failure) it deletes the created
+    mappings (A and B), the library, the source root, the host media dir, and
+    the container `/tmp` run dir, and removes the cookie/counter temp files.
+  - `ok`/`fail` PASS/FAIL accounting identical to `test-api.sh` (counter files,
+    `fail` exits non-zero), final `PASS x / FAIL y` summary, exit non-zero on
+    failure.
+- `test-signalr-scan.sh` (new, opt-in via `SCAN_SIGNALR_E2E=1`, same prod
+  guard): logs in as the sandbox admin, seeds one throwaway 3-movie source
+  root under the container's `/media` (frames are emitted per scanned item, so
+  an empty root emits none), connects to `/hubs/scan`, triggers
+  `POST /api/scan`, captures every `ScanProgress` frame, and polls
+  `GET /api/activity/scan-status` until the scan terminates. Client: the
+  `@microsoft/signalr` package in `Curatarr.Web/node_modules` did not forward
+  the auth cookie to its Node WebSocket ("connection stopped before the hub
+  handshake"), so per the planned fallback the client is a scripted
+  `POST /hubs/scan/negotiate?negotiateVersion=1` (node `fetch` + cookie) plus a
+  raw `ws` WebSocket speaking the JSON hub protocol. Asserts: at least one
+  frame; `completed` non-decreasing WITHIN each distinct `total` group
+  (totals change per source root and shows re-emit the same `completed` per
+  episode, so strictly-increasing across all frames would be wrong and flaky);
+  frame statuses limited to the current `Found`/`PartialMatch` set; final
+  scan-status `running=false` and no error field. Prints the frame count,
+  `PASS x / FAIL y`, exits non-zero on failure, and cleans up the source root
+  and host dir via trap. Creates no users/libraries/mappings.
+- No `Curatarr.Tests` changes: the scripted runs exposed no new
+  `SymlinkEngine.ApplyPathMapping` gap — longest-prefix and ordinal-boundary
+  coverage already exists in `SymlinkEngineTests.cs`.
+
+### Commands and results
+
+- Sandbox up (`docker compose -f docker-compose.sandbox.yml up -d`); images were
+  NOT rebuilt (no product code changed), so the running sandbox images are the
+  pre-existing current ones.
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` PASSED (wizard gate:
+  `isBootstrapped=true`, one-shot bootstrap guard 400 'already exists'), exit 0,
+  zero writes.
+- `BASE=http://localhost:5001 ./test-scan-pipeline.sh` PASSED: `PASS 7 / FAIL 0`,
+  exit 0. Observed symlink target on disk (inside `curatarr-sandbox-api`):
+  `/media/curatarr-mapping-test-187582/mapped-long/Mapping Probe Movie
+  curatarr-mapping-test-187582 (2007)/Mapping Probe Movie curatarr-mapping-test-187582 (2007).mkv`
+  — the longest prefix mapping B's target, not the raw container path
+  (`/media/curatarr-mapping-test-187582/media/movies/...`) and not
+  `mapped-short`.
+- `BASE=http://localhost:5001 SCAN_SIGNALR_E2E=1 ./test-signalr-scan.sh` PASSED
+  twice (repeatable): `PASS 6 / FAIL 0 (frames=3)`, exit 0. Frames: 3 frames,
+  `total=3` group with `completed` sequence `[1, 2, 3]` (non-decreasing),
+  statuses `{PartialMatch}` (no TMDB match for the fake titles). Terminal
+  assertion: frames stopped and final scan-status returned
+  `running=false, paused=false, stopped=false` with no error field. There is
+  NO terminal `ScanProgress` frame today — per-frame `Status` is only
+  `Found`/`PartialMatch`, so termination is observed via frames stopping plus
+  `scan-status running=false`; the script asserts this explicitly.
+- Prod guard verified: `BASE=http://localhost:5000 ./test-scan-pipeline.sh`
+  refuses with exit 2; `./test-signalr-scan.sh` without the opt-in flag is a
+  documented no-op (exit 0).
+- Served sandbox bundle (cache-busted, web image untouched by this task):
+  `assets/index-DdHbIt06.js`, `assets/index-fENfh4zq.css`.
+
+### DEFECT (observed, NOT fixed here — separate follow-up task)
+
+**Editing or removing a path mapping does not rewrite already-created symlink
+targets.** Repro (also encoded as section 11 of `test-scan-pipeline.sh`):
+
+1. Create mappings A (`$TEST_ROOT -> $TEST_ROOT/mapped-short`) and B
+   (`$SOURCE_DIR -> $TEST_ROOT/mapped-long`), approve a movie whose source
+   target matches both, reconcile → symlink target = `mapped-long/...`.
+2. `DELETE /api/path-mappings/{B}` (leaving A), `POST /api/reconcile` again.
+3. Observed: `readlink` still returns
+   `/media/curatarr-mapping-test-187582/mapped-long/Mapping Probe Movie
+   curatarr-mapping-test-187582 (2007)/Mapping Probe Movie
+   curatarr-mapping-test-187582 (2007).mkv` — the target stayed on the DELETED
+   mapping instead of re-resolving through mapping A.
+
+Cause (code-read, `Curatarr.Engine/SymlinkEngine.cs` reconcile): the
+existing-record check only compares `LinkPath` and `VirtualRootPath`; because
+neither changed, the stored `SymlinkRecord` (whose `SourcePath`/link target was
+computed with the old mapping set) is kept and the reconcile short-circuits to
+`Unchanged`. A correct fix would also compare the record's `SourcePath`
+against `ApplyPathMapping(sourceTarget, mappings)` and re-create the link when
+they drift. Any fix is a separate follow-up task; no production code was
+changed in this task.
+
+### UI evidence (Playwright + Chromium, sandbox :5174)
+
+- One-off Playwright check (scratchpad, not committed) on cache-busted
+  `http://localhost:5174/?v=<ts>`, authenticated as `michael@example.com`,
+  library `Wizard Library` (Movie) selected in the BottomBar dropdown.
+- To make the panel observable, a 12-movie source root was seeded via the API
+  (and deleted afterwards; sandbox source roots/mappings are back to baseline:
+  only `Test Movies`, `Test Root`, and the pre-existing `/media -> /mnt/data`
+  mapping remain).
+- Scan triggered by the UI **Scan** button. `ScanProgressPanel` rendered
+  (`Scanning...` with Pause/Stop) and its `completed / total` counter was
+  observed at `8 / 12`, `9 / 12`, `10 / 12`, `12 / 12`, then the panel
+  disappeared when the scan finished. A parallel raw-ws `ScanProgress` capture
+  of the SAME scan recorded 12 frames with `completed/total` = `1/12 ... 12/12`
+  (monotonic), and final `GET /api/activity/scan-status` returned
+  `running:false, completed:12, total:12`. Last panel count (`12 / 12`) equals
+  both the last ws frame (`12/12`) and the final scan-status counts — the UI
+  panel matches the scripted frame capture. Zero `pageerror`s in the browser
+  console.
+
+### Not verified
+
+- `dotnet test` was not re-run: no unit-test or product code changed, so the
+  documented 228/228 baseline is unaffected (the sprint validation task runs
+  the exact SDK-container command).
+- No fresh-volume wizard click-through and no prod checks of any kind (out of
+  scope for this task; the browser-validation task covers the wizard).

@@ -60,7 +60,7 @@ Match wiring consumes the finished chain.
 
 - [ ] Add Engine unit tests for scanner, symlink engine, and metadata provider — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#engine-unit-tests) [sprint:tests]
 - [ ] Extend `test-api.sh` with endpoint-group and role coverage — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#api-and-role-coverage) [sprint:tests]
-- [ ] Cover path mapping and SignalR scan progress — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#path-mapping-and-signalr-progress) [sprint:tests]
+- [x] Cover path mapping and SignalR scan progress — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#path-mapping-and-signalr-progress) [sprint:tests]
 - [ ] Complete wizard and folder-symlink browser validation — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#browser-validation) [sprint:tests]
 - [ ] Verify the amd64 build and doctor profile — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#amd64-and-doctor) [sprint:tests]
 - [ ] (validation: Sprint) [Sprint] Validation [sprint:tests]
