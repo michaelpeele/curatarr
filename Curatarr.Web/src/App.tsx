@@ -353,7 +353,16 @@ function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view === "account" && <AccountPage email={me.email} />}
           {view === "sources" && <SourcesPage />}
           {view === "libraries" && <LibrariesPage onChanged={() => setLibrariesVersion((v) => v + 1)} />}
-          {view === "rules" && <RulesPage isAdmin={isAdmin} />}
+          {view === "rules" && (
+            <RulesPage
+              isAdmin={isAdmin}
+              reconciling={reconciling}
+              onReconcile={handleReconcile}
+              reconcileResult={reconcileResult}
+              reconcileError={reconcileError}
+              refreshVersion={librariesVersion}
+            />
+          )}
           {view === "users" && <UsersPage />}
           {view === "calendar" && (
             <CalendarPage

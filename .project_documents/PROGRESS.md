@@ -1798,3 +1798,60 @@
 
 ### Promotion status
 - Prod was not touched. No full promotion and no `--prod-only` promotion were run.
+
+## Add a Sync control to the Rules page — implementation verification 2026-11-27
+
+### Build and sandbox
+- `docker compose build api web` passed. Web gate `tsc -b && vite build` emitted
+  `dist/assets/index-fENfh4zq.css` and `dist/assets/index-D-_-0Prh.js` (402.52 kB, gzip 111.96 kB).
+  Only the known `@microsoft/signalr` `/*#__PURE__*/` warnings appeared.
+- `scripts/promote.sh --sandbox-only` passed at 2026-11-27T09:37:05Z: sandbox rebuilt/recreated,
+  `sandbox smoke: OK`, `/api/bootstrapped` returned `{"isBootstrapped":true}`, and
+  `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` guard check passed.
+- Recreated the sandbox again with `HOST_MEDIA_DIR=/tmp/opencode/media ./scripts/promote.sh --sandbox-only`
+  at 2026-11-27T09:53:24Z to supply source media for symlink proof. Gate results repeated; script stopped at sandbox.
+- Served bundle hash:
+  `curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o 'assets/index-[^"]*'` returned
+  `assets/index-D-_-0Prh.js` and `assets/index-fENfh4zq.css`, matching the build output.
+- Direct Playwright was used because the paired browse extension was offline. Admin login used
+  the documented sandbox admin account.
+
+### Admin browser/DOM evidence
+- Rules page showed one admin Sync button beside the Library dropdown with exact title
+  `Marking items only records your choices -- this actually creates/removes the file links`;
+  the note `Sync applies to all libraries.` was visible.
+- With a `director equals Wong Kar-wai` rule on library `497a25012fca434c98ed3e612b26d31c`,
+  Apply produced `Rules applied: 0 approved, 1 hidden, 1 unapproved, 0 unhidden. Sync is still required for removals.`
+  and preview showed `Dry run: 0 to approve, 1 to hide`.
+- During the 1200 ms delayed `POST /api/reconcile`, the Rules Sync button was disabled and read
+  `Syncing...`. Success toast was exactly `Library updated: 0 added, 1 removed`;
+  reconcile JSON was `{created:0, removed:1, broken:13, unchanged:0}`; sandbox symlink count went 1 -> 0.
+- After Apply + Sync again, success toast was exactly `Library updated: 1 added, 0 removed`;
+  reconcile JSON was `{created:1, removed:0, broken:13, unchanged:0}`; symlink count went 0 -> 1 with
+  `/tmp/curatarr-sandbox/output/VirtualLibraries/peeles_kids_movies/2046 (2004)/2046.2004.1080p.MUBI.WEB-DL.AAC2.0.H.264.CHI-LCD.mkv`.
+- Applied/preview counts refreshed without navigation: navigation count stayed 1/1 and preview after
+  each Sync read `Dry run: 0 to approve, 0 to hide`. Requests after Sync included
+  `POST /api/reconcile`, `GET /api/library-fields`,
+  `GET /api/virtual-libraries/497a25012fca434c98ed3e612b26d31c/rules`, and `GET /api/virtual-libraries` twice.
+- Forced `POST /api/reconcile` 500 `{error:"sandbox forced failure"}` produced exact toast
+  `Sync failed: sandbox forced failure`. `consoleErrorsBeforeForcedFailure: []` and
+  `failedResponsesBeforeForcedFailure: []`; only the forced failure logged one intentional 500 console error/response.
+
+### Curator browser/DOM evidence
+- Curator account (global Viewer, Curator membership on
+  `497a25012fca434c98ed3e612b26d31c`) saw `syncButtonCount: 0` for the reconcile-titled button and
+  `noteCount: 0` for `Sync applies to all libraries.`
+- The same curator saw 3 library options, 8 field options, visible Preview/Add rule controls, and a
+  preview 200 with `Dry run: 0 to approve, 0 to hide`. `consoleErrors: []`, `pageErrors: []`,
+  `failedResponses: []`.
+
+### Environment-only verification fixes
+- Sandbox `/output` was chowned to container uid/gid 1654 after the first reconcile hit
+  `System.UnauthorizedAccessException` on `/output/VirtualLibraries`.
+- Source media was supplied via isolated host bind `/tmp/opencode/media/movies/2046 (2004)/2046.2004.1080p.MUBI.WEB-DL.AAC2.0.H.264.CHI-LCD.mkv`,
+  visible in the container at `/media/movies/...` and `/Volumes/data/movies/...`.
+- One stale broken `SymlinkRecord` for that source path was removed from the sandbox DB
+  (copy, delete, checkpoint, copy back, chown `app:app`, restart) so `Created` could be observed.
+
+### Promotion status
+- Prod was not touched. No full promotion and no `--prod-only` promotion were run.

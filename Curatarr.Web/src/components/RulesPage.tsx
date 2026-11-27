@@ -1,11 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, MembershipRole, VirtualLibrary } from "../api/client";
+import { useToast } from "../context/ToastContext";
 import { LibraryRulesPanel } from "./LibraryRulesPanel";
 
 type LibraryWithRole = VirtualLibrary & { myRole?: MembershipRole };
 
+interface ReconcileResult {
+  created: string[];
+  removed: string[];
+  broken: string[];
+}
+
 /** Library picker + shared rule panel, reachable by admins and library curators. */
-export function RulesPage({ isAdmin }: { isAdmin: boolean }) {
+export function RulesPage({
+  isAdmin,
+  reconciling,
+  onReconcile,
+  reconcileResult,
+  reconcileError,
+  refreshVersion,
+}: {
+  isAdmin: boolean;
+  reconciling: boolean;
+  onReconcile: () => void;
+  reconcileResult: ReconcileResult | null;
+  reconcileError: string | null;
+  refreshVersion: number;
+}) {
+  const { showToast } = useToast();
   const [libraries, setLibraries] = useState<LibraryWithRole[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +43,28 @@ export function RulesPage({ isAdmin }: { isAdmin: boolean }) {
         );
       })
       .catch((e) => setError(e.message));
-  }, [isAdmin]);
+  }, [isAdmin, refreshVersion]);
+
+  const resultKey = reconcileResult
+    ? `${reconcileResult.created.length}:${reconcileResult.removed.length}:${reconcileResult.broken.length}`
+    : null;
+  const shownResultRef = useRef(resultKey);
+  const shownErrorRef = useRef(reconcileError);
+
+  useEffect(() => {
+    if (reconcileError && reconcileError !== shownErrorRef.current) {
+      shownErrorRef.current = reconcileError;
+      shownResultRef.current = resultKey;
+      showToast(`Sync failed: ${reconcileError}`, "error");
+    } else if (reconcileResult && resultKey !== shownResultRef.current) {
+      shownErrorRef.current = reconcileError;
+      shownResultRef.current = resultKey;
+      showToast(
+        `Library updated: ${reconcileResult.created.length} added, ${reconcileResult.removed.length} removed`,
+        "success"
+      );
+    }
+  }, [reconcileResult, reconcileError, resultKey, showToast]);
 
   const selected = libraries.find((l) => l.id === selectedId) ?? null;
   const canEdit = !!selected && (isAdmin || selected.myRole === "Owner" || selected.myRole === "Curator");
@@ -41,21 +84,38 @@ export function RulesPage({ isAdmin }: { isAdmin: boolean }) {
         <p style={{ color: "var(--text-muted)", fontSize: "13px" }}>No libraries available.</p>
       ) : (
         <>
-          <label style={{ display: "flex", flexDirection: "column", gap: "4px", maxWidth: "320px", marginBottom: "0.75rem" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px", maxWidth: "420px", marginBottom: "0.75rem" }}>
             <span style={{ color: "var(--text-secondary)", fontSize: "12px" }}>Library</span>
-            <select
-              value={selectedId ?? ""}
-              onChange={(e) => setSelectedId(e.target.value)}
-              style={{
-                fontFamily: "var(--font-body)", fontSize: "13px", padding: "6px 8px",
-                borderRadius: "var(--radius)", border: "1px solid var(--border)",
-                background: "var(--surface-card)", color: "var(--text-primary)",
-              }}
-            >
-              {libraries.map((l) => (
-                <option key={l.id} value={l.id}>{l.name} ({l.mediaType})</option>
-              ))}
-            </select>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <select
+                value={selectedId ?? ""}
+                onChange={(e) => setSelectedId(e.target.value)}
+                style={{
+                  flex: 1, fontFamily: "var(--font-body)", fontSize: "13px", padding: "6px 8px",
+                  borderRadius: "var(--radius)", border: "1px solid var(--border)",
+                  background: "var(--surface-card)", color: "var(--text-primary)",
+                }}
+              >
+                {libraries.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name} ({l.mediaType})</option>
+                ))}
+              </select>
+              {isAdmin && (
+                <button
+                  onClick={onReconcile}
+                  disabled={reconciling}
+                  title="Marking items only records your choices -- this actually creates/removes the file links"
+                  style={syncButtonStyle}
+                >
+                  {reconciling ? "Syncing..." : "Sync"}
+                </button>
+              )}
+            </div>
+            {isAdmin && (
+              <span style={{ color: "var(--text-secondary)", fontSize: "12px" }}>
+                Sync applies to all libraries.
+              </span>
+            )}
           </label>
 
           {selected && (
@@ -66,7 +126,7 @@ export function RulesPage({ isAdmin }: { isAdmin: boolean }) {
                 </p>
               )}
               <LibraryRulesPanel
-                key={selected.id}
+                key={`${selected.id}-${refreshVersion}`}
                 libraryId={selected.id}
                 mediaType={selected.mediaType}
                 canEdit={canEdit}
@@ -78,3 +138,14 @@ export function RulesPage({ isAdmin }: { isAdmin: boolean }) {
     </div>
   );
 }
+
+const syncButtonStyle: CSSProperties = {
+  fontFamily: "var(--font-body)",
+  fontSize: "13px",
+  padding: "6px 10px",
+  borderRadius: "var(--radius)",
+  border: "1px solid var(--color-primary)",
+  background: "var(--color-primary)",
+  color: "var(--text-on-accent)",
+  cursor: "pointer",
+};
