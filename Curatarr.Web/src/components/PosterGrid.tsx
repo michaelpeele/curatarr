@@ -624,6 +624,8 @@ const ALL_LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
 const PAGING_ENABLED = import.meta.env.VITE_LIBRARY_PAGING !== "false";
 const PAGE_SIZE = 60;
 const SEARCH_DEBOUNCE_MS = 1250;
+// Matches the filter toolbar's sticky top: -1.5rem.
+const STICKY_TOOLBAR_TOP_OFFSET_PX = 24;
 
 // Toolbar affordances (Clear / Hide / Show filters) and the inline status text.
 const toolbarButtonStyle: CSSProperties = {
@@ -1340,10 +1342,20 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const [openFilter, setOpenFilter] = useState<string | null>(null); // which dropdown is open
   const [filtersHidden, setFiltersHidden] = useState(false); // toolbar starts visible on the Library tab
   const { isMobile } = useViewport();
+  const bulkControlStyle: CSSProperties = {
+    ...toolbarButtonStyle,
+    ...(isMobile ? { minHeight: "44px", minWidth: "44px", boxSizing: "border-box" } : {}),
+  };
+  const bulkSelectStyle: CSSProperties = {
+    ...bulkControlStyle,
+    background: "var(--surface-card)",
+  };
   const [detailsBackfilling, setDetailsBackfilling] = useState(false);
   // Inline status text shown after the filter dropdowns while the details
   // backfill runs ("Loading... 12,500 / 38,212", then "✓ Completed").
   const [detailsStatus, setDetailsStatus] = useState<string | null>(null);
+  const [filterToolbarHeight, setFilterToolbarHeight] = useState(0);
+  const [filterToolbarElement, setFilterToolbarElement] = useState<HTMLDivElement | null>(null);
   const detailsStatusTimerRef = useRef<number | null>(null); // auto-hide timer for the completed state
   const detailsRunningRef = useRef(false); // guards against double-starting the backfill loop
   const liveConnectionRef = useRef<signalR.HubConnection | null>(null);
@@ -1384,6 +1396,31 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   useEffect(() => {
     return () => pageAbortRef.current?.abort();
   }, []);
+
+  // The bulk bar sticks below the filter toolbar. Measure the toolbar box so
+  // the offset follows its wrapped height instead of assuming one row.
+  useEffect(() => {
+    if (!filterToolbarElement) return;
+
+    const measure = () => {
+      const height = filterToolbarElement.getBoundingClientRect().height;
+      setFilterToolbarHeight((prev) => (Math.abs(prev - height) < 0.5 ? prev : height));
+    };
+
+    measure();
+    window.addEventListener("resize", measure);
+
+    if (typeof ResizeObserver === "undefined") {
+      return () => window.removeEventListener("resize", measure);
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(filterToolbarElement);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [filterToolbarElement]);
 
   function setMultiselect(next: boolean) {
     setSelectionMode(next);
@@ -2480,6 +2517,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
         {/* Filter toolbar -- sticky so it stays on screen while browsing,
             collapsed via "Hide filters" / restored via "Show filters". */}
         <div
+          ref={setFilterToolbarElement}
           style={{
             display: "flex",
             alignItems: "center",
@@ -2635,7 +2673,10 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                 <MultiselectButton
                   active={selectionMode}
                   selectedCount={selectedKeys.size}
-                  onToggle={() => setMultiselect(!selectionMode)}
+                  onToggle={() => {
+                    if (!selectionMode) setOpenFilter(null);
+                    setMultiselect(!selectionMode);
+                  }}
                 />
               )}
             </>
@@ -2654,6 +2695,10 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
               borderRadius: "var(--radius)",
               border: "1px solid var(--border)",
               background: "var(--surface-card)",
+              boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+              position: "sticky",
+              top: filterToolbarHeight - STICKY_TOOLBAR_TOP_OFFSET_PX,
+              zIndex: 11,
               fontFamily: "var(--font-body)",
               fontSize: "12px",
               color: "var(--text-secondary)",
@@ -2666,7 +2711,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
               type="button"
               onClick={() => setSelectedKeys(new Set(visibleEntries.map(renderEntryKey)))}
               disabled={bulkBusy}
-              style={toolbarButtonStyle}
+              style={bulkControlStyle}
             >
               Select all
             </button>
@@ -2674,7 +2719,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
               type="button"
               onClick={() => setSelectedKeys(new Set())}
               disabled={bulkBusy || selectedKeys.size === 0}
-              style={toolbarButtonStyle}
+              style={bulkControlStyle}
             >
               Clear
             </button>
@@ -2684,7 +2729,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                 value={markAction}
                 onChange={(e) => setMarkAction(e.target.value as MarkBulkAction)}
                 disabled={bulkBusy}
-                style={{ ...toolbarButtonStyle, background: "var(--surface-card)" }}
+                style={bulkSelectStyle}
               >
                 <option value="none">No change</option>
                 <option value="mark">Mark</option>
@@ -2697,7 +2742,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                 value={hideAction}
                 onChange={(e) => setHideAction(e.target.value as HideBulkAction)}
                 disabled={bulkBusy}
-                style={{ ...toolbarButtonStyle, background: "var(--surface-card)" }}
+                style={bulkSelectStyle}
               >
                 <option value="none">No change</option>
                 <option value="hide">Hide</option>
@@ -2708,7 +2753,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
               type="button"
               onClick={() => setMultiselect(false)}
               disabled={bulkBusy}
-              style={toolbarButtonStyle}
+              style={bulkControlStyle}
             >
               Cancel
             </button>
@@ -2717,7 +2762,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
               onClick={() => void applyBulk()}
               disabled={bulkBusy || selectedKeys.size === 0 || (markAction === "none" && hideAction === "none")}
               style={{
-                ...toolbarButtonStyle,
+                ...bulkControlStyle,
                 borderColor: "var(--color-primary, #3b82f6)",
                 color: "var(--color-primary, #3b82f6)",
                 fontWeight: 600,
