@@ -6,6 +6,7 @@ import {
   type LibraryEntriesParams,
   type LibraryEntry,
   type LibraryFacets,
+  type MetadataSearchError,
   type TitleSearchResult,
 } from "../api/client";
 import { DetailModal } from "./DetailModal";
@@ -1035,7 +1036,7 @@ function MatchModal({
 }: {
   target: MatchTarget;
   onClose: () => void;
-  onApplied: (title: string) => Promise<void>;
+  onApplied: (title: string, provider?: string) => Promise<void>;
 }) {
   const { isCompact } = useViewport();
   const isMovie = target.kind === "movie";
@@ -1060,10 +1061,11 @@ function MatchModal({
   const [query, setQuery] = useState(initial.title);
   const [year, setYear] = useState(initial.year?.toString() ?? "");
   const [results, setResults] = useState<TitleSearchResult[]>([]);
+  const [providerErrors, setProviderErrors] = useState<MetadataSearchError[]>([]);
   const [available, setAvailable] = useState(true);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [applyingTmdbId, setApplyingTmdbId] = useState<number | null>(null);
+  const [applyingKey, setApplyingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const autoSearched = useRef(false);
 
@@ -1081,11 +1083,13 @@ function MatchModal({
   async function runSearch(q: string, y: string) {
     setLoading(true);
     setError(null);
+    setProviderErrors([]);
     setSearched(true);
     try {
       const res = await api.searchMetadata(q, y ? Number(y) : null, mediaType);
       setAvailable(res.available);
       setResults(res.results);
+      setProviderErrors(res.errors ?? []);
     } catch (e) {
       setError((e as Error).message);
       setResults([]);
@@ -1104,26 +1108,31 @@ function MatchModal({
   }, []);
 
   async function apply(result: TitleSearchResult) {
-    setApplyingTmdbId(result.tmdbId);
+    const provider = result.provider ?? "tmdb";
+    const providerItemId = result.providerItemId ?? (result.tmdbId ? String(result.tmdbId) : null);
+    const key = `${result.mediaType}:${provider}:${providerItemId ?? result.tmdbId}`;
+    setApplyingKey(key);
     setError(null);
     try {
       await api.matchMetadata({
         ...(isMovie
           ? { sourceItemId: target.item.id }
           : { representativeId: target.group.representativeId }),
-        tmdbId: result.tmdbId,
+        ...(provider === "tmdb" ? { tmdbId: result.tmdbId } : {}),
+        provider,
+        providerItemId,
         mediaType,
         title: result.title,
         year: result.year,
         posterUrl: result.posterUrl,
         overview: result.overview,
       });
-      await onApplied(result.title);
+      await onApplied(result.title, provider);
       onClose();
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setApplyingTmdbId(null);
+      setApplyingKey(null);
     }
   }
 
@@ -1194,23 +1203,41 @@ function MatchModal({
             TMDB search is unavailable on this server (no API key configured). You can still correct the title/year above and try again.
           </p>
         )}
+        {searched && !loading && available && providerErrors.length > 0 && (
+          <div style={{ marginTop: "0.75rem" }}>
+            {providerErrors.map((pe) => (
+              <p key={pe.provider} style={{ color: "var(--color-danger)", fontSize: "12px", margin: "0.25rem 0" }}>
+                {pe.provider.toUpperCase()} search failed: {pe.error}
+              </p>
+            ))}
+          </div>
+        )}
         {searched && !loading && available && results.length === 0 && (
           <p style={{ fontSize: "13px", color: "var(--text-secondary)", marginTop: "1rem" }}>
-            No TMDB candidates found. Edit the title/year and search again.
+            No candidates found. Edit the title/year and search again.
           </p>
         )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "1rem" }}>
-          {results.map((result) => (
+          {results.map((result) => {
+            const provider = result.provider ?? "tmdb";
+            const providerItemId = result.providerItemId ?? (result.tmdbId ? String(result.tmdbId) : null);
+            const key = `${result.mediaType}:${provider}:${providerItemId ?? result.tmdbId}`;
+            return (
             <div
-              key={`${result.mediaType}:${result.tmdbId}`}
+              key={key}
               style={{ display: "flex", alignItems: "center", gap: "0.75rem", padding: "6px", border: "1px solid var(--border)", borderRadius: "var(--radius)" }}
             >
               {result.posterUrl && (
                 <img src={posterThumb(result.posterUrl)} alt="" style={{ width: "36px", height: "54px", objectFit: "cover", borderRadius: "3px" }} />
               )}
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: "13px", fontWeight: 600 }}>{result.title}</div>
+                <div style={{ fontSize: "13px", fontWeight: 600, display: "flex", alignItems: "center", gap: "6px" }}>
+                  {result.title}
+                  <span style={{ fontSize: "10px", fontWeight: 600, letterSpacing: "0.5px", padding: "1px 6px", borderRadius: "var(--radius)", border: "1px solid var(--border)", color: "var(--text-muted)" }}>
+                    {provider.toUpperCase()}
+                  </span>
+                </div>
                 <div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
                   {result.year ?? "—"} · {result.mediaType}
                 </div>
@@ -1218,13 +1245,14 @@ function MatchModal({
               <button
                 className="modal-button"
                 onClick={() => void apply(result)}
-                disabled={applyingTmdbId !== null}
+                disabled={applyingKey !== null}
                 style={modalButtonStyle}
               >
-                {applyingTmdbId === result.tmdbId ? "Applying…" : "Apply"}
+                {applyingKey === key ? "Applying…" : "Apply"}
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
@@ -1888,13 +1916,19 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
 
   // Called by MatchModal after a successful apply: refetch page/facets so the
   // title leaves the Unmatched view, then report the result once.
-  async function handleMatchApplied(title: string) {
+  async function handleMatchApplied(title: string, provider?: string) {
     if (PAGING_ENABLED) {
       await Promise.all([fetchPage(0, true), loadFacets()]);
     } else {
       applySourceRows(await api.listSourceItems(libraryId));
     }
-    showToast(`Matched “${title}” — metadata will be refreshed from TMDB.`, "success");
+    const matchedVia = (provider ?? "tmdb").toUpperCase();
+    showToast(
+      matchedVia === "TMDB"
+        ? `Matched “${title}” — metadata will be refreshed from TMDB.`
+        : `Matched “${title}” via ${matchedVia}.`,
+      "success",
+    );
   }
 
   async function handleUnapprove(item: SourceItem): Promise<boolean> {

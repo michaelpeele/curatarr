@@ -38,13 +38,22 @@ public sealed class MetadataProviderRegistry
     private readonly IReadOnlyDictionary<string, IMetadataProvider> _providers;
 
     /// <summary>
-    /// Builds the default registry from the configured TMDB implementation.
-    /// TVDB stays known-but-unconfigured until a concrete provider exists.
+    /// Builds the default registry from the configured implementations.
+    /// Providers left null stay known-but-unconfigured (listed in Settings,
+    /// skipped during lookup). The single-argument overload keeps the
+    /// original TMDB-only behavior.
     /// </summary>
-    public static MetadataProviderRegistry CreateDefault(IMetadataProvider? tmdbProvider) =>
-        tmdbProvider is null
+    public static MetadataProviderRegistry CreateDefault(IMetadataProvider? tmdbProvider, IMetadataProvider? tvdbProvider = null)
+    {
+        var registrations = new List<MetadataProviderRegistration>();
+        if (tmdbProvider is not null)
+            registrations.Add(new MetadataProviderRegistration(KnownProviderIds[0], tmdbProvider));
+        if (tvdbProvider is not null)
+            registrations.Add(new MetadataProviderRegistration(KnownProviderIds[1], tvdbProvider));
+        return registrations.Count == 0
             ? new MetadataProviderRegistry()
-            : new MetadataProviderRegistry([new MetadataProviderRegistration(KnownProviderIds[0], tmdbProvider)]);
+            : new MetadataProviderRegistry(registrations);
+    }
 
     public MetadataProviderRegistry(IEnumerable<MetadataProviderRegistration>? registrations = null)
     {

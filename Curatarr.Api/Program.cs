@@ -137,6 +137,24 @@ builder.Services.AddSingleton<IMetadataProvider>(_ =>
         ? new FakeMetadataProvider(new Dictionary<string, MovieMetadata>(), new Dictionary<string, ShowMetadata>())
         : new TmdbMetadataProvider(tmdbApiKey));
 
+// TVDB is optional and match-only -- set it via `dotnet user-secrets set
+// Tvdb:ApiKey "..."` (+ optional Tvdb:Pin) or the Tvdb__ApiKey env var.
+// Without a key it stays listed in Settings as unconfigured and is skipped
+// by lookups; with one it acts as the fallback when TMDB fails or finds
+// nothing usable. Details/backfill remain TMDB-only.
+var tvdbApiKey = builder.Configuration["Tvdb:ApiKey"];
+var tvdbPin = builder.Configuration["Tvdb:Pin"];
+if (!string.IsNullOrWhiteSpace(tvdbApiKey))
+{
+    // masked diagnostic, same pattern as the TMDB key; no secret material
+    var masked = tvdbApiKey.Length > 6 ? tvdbApiKey[..6] + new string('*', tvdbApiKey.Length - 6) : tvdbApiKey;
+    LogStartup($"TVDB key configured: {masked} (length {tvdbApiKey.Length})");
+}
+else
+{
+    LogStartup("No TVDB key configured -- TVDB stays listed as an unconfigured fallback provider.");
+}
+
 // Single registry owns known ids/default order/validation. The scoped
 // resolver reads the saved row and yields configured providers in that order.
 builder.Services.AddSingleton(sp =>
@@ -144,7 +162,10 @@ builder.Services.AddSingleton(sp =>
     var tmdb = string.IsNullOrWhiteSpace(tmdbApiKey)
         ? null
         : sp.GetRequiredService<IMetadataProvider>();
-    return MetadataProviderRegistry.CreateDefault(tmdb);
+    var tvdb = string.IsNullOrWhiteSpace(tvdbApiKey)
+        ? null
+        : new TvdbMetadataProvider(tvdbApiKey, tvdbPin);
+    return MetadataProviderRegistry.CreateDefault(tmdb, tvdb);
 });
 builder.Services.AddScoped<IMetadataProviderResolver, MetadataProviderResolver>();
 builder.Services.AddScoped<LibraryScanner>(sp => new LibraryScanner(
@@ -724,7 +745,7 @@ app.MapGet("/api/source-items", async (string? libraryId, CuratarrDbContext db) 
         {
             i.Id, i.MediaType, i.Title, i.Year,
             i.ShowTitle, i.SeasonNumber, i.EpisodeNumber,
-            i.TmdbId, i.PosterUrl, i.Overview, i.RelativePath,
+            i.TmdbId, i.MetadataProvider, i.ProviderItemId, i.PosterUrl, i.Overview, i.RelativePath,
             i.GenreIds, i.Rating, i.ProductionCompanies, i.Networks,
             i.Director, i.Creators, i.Cast
         })
@@ -736,7 +757,7 @@ app.MapGet("/api/source-items", async (string? libraryId, CuratarrDbContext db) 
         {
             i.Id, i.MediaType, i.Title, i.Year,
             i.ShowTitle, i.SeasonNumber, i.EpisodeNumber,
-            i.TmdbId, i.PosterUrl, i.Overview, i.RelativePath,
+            i.TmdbId, i.MetadataProvider, i.ProviderItemId, i.PosterUrl, i.Overview, i.RelativePath,
             i.GenreIds, i.Rating, i.ProductionCompanies, i.Networks,
             i.Director, i.Creators, i.Cast,
             Approved = false,
@@ -776,7 +797,7 @@ app.MapGet("/api/source-items", async (string? libraryId, CuratarrDbContext db) 
     {
         i.Id, i.MediaType, i.Title, i.Year,
         i.ShowTitle, i.SeasonNumber, i.EpisodeNumber,
-        i.TmdbId, i.PosterUrl, i.Overview, i.RelativePath,
+        i.TmdbId, i.MetadataProvider, i.ProviderItemId, i.PosterUrl, i.Overview, i.RelativePath,
         i.GenreIds, i.Rating, i.ProductionCompanies, i.Networks,
         i.Director, i.Creators, i.Cast,
         Approved = approvedAtByItem.ContainsKey(i.Id),
@@ -840,7 +861,8 @@ app.MapGet("/api/source-item-details", async (string id, CuratarrDbContext db, I
 // available=false so the UI can explain why search is off.
 app.MapGet("/api/metadata/search", async (
     string query, int? year, string? mediaType,
-    IMetadataProviderResolver resolver, MetadataProviderRegistry registry, CancellationToken ct) =>
+    IMetadataProviderResolver resolver, MetadataProviderRegistry registry,
+    ILogger<Program> logger, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(query)) return Results.BadRequest(new { error = "query is required" });
 
@@ -857,29 +879,59 @@ app.MapGet("/api/metadata/search", async (
     var order = await resolver.GetOrderAsync(ct);
     var providers = registry.Resolve(order);
     if (providers.Count == 0)
-        return Results.Ok(new { available = false, results = Array.Empty<TitleSearchResult>() });
+        return Results.Ok(new { available = false, results = Array.Empty<TitleSearchResult>(), errors = Array.Empty<object>() });
 
     var results = new List<TitleSearchResult>();
-    var seen = new HashSet<(string MediaType, int TmdbId)>();
+    var providerErrors = new List<object>();
+    // Dedup per provider+item id: TVDB ids and TMDB ids are separate id
+    // spaces, and TVDB candidates carry TmdbId 0.
+    var seen = new HashSet<(string MediaType, string Provider, string ProviderItemId)>();
     foreach (var provider in providers)
     {
-        foreach (var candidate in await provider.SearchTitlesAsync(query.Trim(), year, ct))
+        try
         {
-            if (seen.Add((candidate.MediaType, candidate.TmdbId)))
-                results.Add(candidate);
+            foreach (var candidate in await provider.SearchTitlesAsync(query.Trim(), year, ct))
+            {
+                var providerId = string.IsNullOrEmpty(candidate.Provider) ? provider.ProviderId : candidate.Provider!;
+                var itemId = candidate.ProviderItemId ?? (candidate.TmdbId > 0 ? candidate.TmdbId.ToString() : providerId);
+                if (seen.Add((candidate.MediaType, providerId, itemId)))
+                    results.Add(candidate);
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            // A failing provider must not hide later providers' candidates;
+            // the error text is surfaced to the Match modal. Provider
+            // implementations never include credentials in messages.
+            logger.LogWarning(ex, "Metadata search failed via {Provider}", provider.ProviderId);
+            providerErrors.Add(new { provider = provider.ProviderId, error = ex.Message });
         }
     }
     if (wanted is not null) results = results.Where(r => r.MediaType == wanted).ToList();
-    return Results.Ok(new { available = true, results });
+    return Results.Ok(new { available = true, results, errors = providerErrors });
 }).RequireAuthorization(p => p.RequireRole("Admin"));
 
-// Admin-only: apply one TMDB candidate to a row, or to every episode of a show.
+// Admin-only: apply one candidate to a row, or to every episode of a show.
 // Clearing only the backfill columns lets DetailsBackfill re-run while the
 // applied match (id/poster/overview/title) survives until the next manual match.
+// TMDB matches keep the legacy shape (tmdbId, TmdbId column); other providers
+// (currently TVDB) send provider + providerItemId and the row stores that
+// provider's external id with TmdbId left null, so TMDB-only detail
+// enrichment skips them.
 app.MapPost("/api/metadata/match", async (
-    MatchMetadataRequest req, CuratarrDbContext db, IActivityRecorder activity, ClaimsPrincipal principal) =>
+    MatchMetadataRequest req, CuratarrDbContext db, MetadataProviderRegistry registry,
+    IActivityRecorder activity, ClaimsPrincipal principal) =>
 {
-    if (req.TmdbId <= 0) return Results.BadRequest(new { error = "tmdbId must be positive" });
+    var providerId = string.IsNullOrWhiteSpace(req.Provider) ? "tmdb" : req.Provider.Trim().ToLowerInvariant();
+    if (!MetadataProviderRegistry.KnownProviderIds.Contains(providerId, StringComparer.Ordinal))
+        return Results.BadRequest(new { error = $"Unknown metadata provider '{providerId}'" });
+
+    var isTmdb = providerId == "tmdb";
+    if (isTmdb && req.TmdbId <= 0)
+        return Results.BadRequest(new { error = "tmdbId must be positive" });
+    if (!isTmdb && string.IsNullOrWhiteSpace(req.ProviderItemId))
+        return Results.BadRequest(new { error = "providerItemId is required for non-TMDB providers" });
     if (string.IsNullOrWhiteSpace(req.MediaType) ||
         !Enum.TryParse<MediaKind>(req.MediaType.Trim(), true, out _))
         return Results.BadRequest(new { error = "mediaType must be Movie, Show or Anime" });
@@ -918,7 +970,11 @@ app.MapPost("/api/metadata/match", async (
 
     foreach (var item in targets)
     {
-        item.TmdbId = req.TmdbId;
+        item.TmdbId = isTmdb ? req.TmdbId : null;
+        item.MetadataProvider = providerId;
+        item.ProviderItemId = req.ProviderItemId is not null && req.ProviderItemId.Trim().Length > 0
+            ? req.ProviderItemId.Trim()
+            : (isTmdb ? req.TmdbId.ToString() : null);
         item.PosterUrl = req.PosterUrl;
         item.Overview = req.Overview;
         item.Title = matchTitle;
@@ -935,9 +991,11 @@ app.MapPost("/api/metadata/match", async (
     }
     await db.SaveChangesAsync();
 
+    var providerLabel = providerId.ToUpperInvariant();
+    var matchIdLabel = isTmdb ? req.TmdbId.ToString() : (string.IsNullOrWhiteSpace(req.ProviderItemId) ? "no id" : req.ProviderItemId.Trim());
     activity.Record(ActivityCategory.Source, "MetadataMatched", ActivityRecorder.ActorFrom(principal),
-        $"Matched {targets.Count} row(s) to '{matchTitle}' (TMDB {req.TmdbId})");
-    return Results.Ok(new { affected = targets.Count });
+        $"Matched {targets.Count} row(s) to '{matchTitle}' ({providerLabel} {matchIdLabel})");
+    return Results.Ok(new { affected = targets.Count, provider = providerId });
 }).RequireAuthorization(p => p.RequireRole("Admin"));
 
 // Admin-only: walk every registered SourceRoot and upsert SourceItems.
@@ -975,41 +1033,10 @@ app.MapPost("/api/scan", async (CuratarrDbContext db, LibraryScanner scanner, IH
             waitIfPaused: scanControl.WaitWhilePausedAsync,
             ct: token);
 
-        int created = 0, updated = 0;
-        foreach (var item in scanned)
-        {
-            var existing = await db.SourceItems.FindAsync(item.Id);
-            if (existing is null)
-            {
-                db.SourceItems.Add(item);
-                created++;
-            }
-            else
-            {
-                // Non-metadata fields are structural: a re-scan always refreshes
-                // them, even for a manually matched row.
-                existing.SeasonNumber = item.SeasonNumber;
-                existing.EpisodeNumber = item.EpisodeNumber;
-                existing.MediaType = item.MediaType;
-                existing.RelativePath = item.RelativePath;
-
-                // A manual match wins over TMDB results on every re-scan.
-                if (!existing.ManuallyMatched)
-                {
-                    existing.Title = item.Title;
-                    existing.Year = item.Year;
-                    existing.ShowTitle = item.ShowTitle;
-                    existing.TmdbId = item.TmdbId;
-                    existing.PosterUrl = item.PosterUrl;
-                    existing.Overview = item.Overview;
-                }
-                updated++;
-            }
-        }
+        var (created, updated) = await ScanMerge.ApplyAsync(db, scanned);
         scannedCount = scanned.Count;
         createdCount = created;
         updatedCount = updated;
-        await db.SaveChangesAsync();
         return Results.Ok(new { scanned = scanned.Count, created, updated, stopped = token.IsCancellationRequested });
     }
     finally
@@ -1713,7 +1740,58 @@ record InviteUserRequest(string Email);
 record SetUserRolesRequest(string[] Roles);
 record MatchMetadataRequest(
     string? SourceItemId, string? RepresentativeId, int TmdbId,
-    string MediaType, string? Title, int? Year, string? PosterUrl, string? Overview);
+    string MediaType, string? Title, int? Year, string? PosterUrl, string? Overview,
+    string? Provider = null, string? ProviderItemId = null);
+
+// Upserts scanned SourceItems into the database, keyed by the scanner's
+// stable id (rootId:relativePath). Structural fields always refresh; the
+// metadata block (title/year/provider ids/poster/overview) only overwrites
+// rows that are NOT manually matched, so a TVDB-only manual match
+// (TmdbId null, MetadataProvider "tvdb") survives every re-scan untouched.
+// Extracted from the /api/scan endpoint so the merge rules are unit-testable.
+public static class ScanMerge
+{
+    public static async Task<(int Created, int Updated)> ApplyAsync(
+        CuratarrDbContext db, IReadOnlyList<SourceItem> scanned)
+    {
+        int created = 0, updated = 0;
+        foreach (var item in scanned)
+        {
+            var existing = await db.SourceItems.FindAsync(item.Id);
+            if (existing is null)
+            {
+                db.SourceItems.Add(item);
+                created++;
+            }
+            else
+            {
+                // Non-metadata fields are structural: a re-scan always refreshes
+                // them, even for a manually matched row.
+                existing.SeasonNumber = item.SeasonNumber;
+                existing.EpisodeNumber = item.EpisodeNumber;
+                existing.MediaType = item.MediaType;
+                existing.RelativePath = item.RelativePath;
+
+                // A manual match (from either provider) wins over fresh scan
+                // results on every re-scan.
+                if (!existing.ManuallyMatched)
+                {
+                    existing.Title = item.Title;
+                    existing.Year = item.Year;
+                    existing.ShowTitle = item.ShowTitle;
+                    existing.TmdbId = item.TmdbId;
+                    existing.MetadataProvider = item.MetadataProvider;
+                    existing.ProviderItemId = item.ProviderItemId;
+                    existing.PosterUrl = item.PosterUrl;
+                    existing.Overview = item.Overview;
+                }
+                updated++;
+            }
+        }
+        await db.SaveChangesAsync();
+        return (created, updated);
+    }
+}
 
 // Shared logic for filling in SourceItem catalog details (genre ids, US
 // rating, studios/networks) that the scan skips to keep TMDB call volume

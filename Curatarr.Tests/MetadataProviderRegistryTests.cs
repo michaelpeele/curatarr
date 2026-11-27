@@ -59,6 +59,41 @@ public sealed class MetadataProviderRegistryTests
     }
 
     [Fact]
+    public void CreateDefault_WithTvdb_RegistersBothProviders()
+    {
+        var tvdb = new FakeMetadataProvider(new Dictionary<string, MovieMetadata>());
+        var registry = MetadataProviderRegistry.CreateDefault(Fake, tvdb);
+
+        Assert.True(registry.IsConfigured("tmdb"));
+        Assert.True(registry.IsConfigured("tvdb"));
+
+        var resolved = registry.Resolve(new[] { "tmdb", "tvdb" });
+        Assert.Equal(2, resolved.Count);
+        Assert.Same(Fake, resolved[0]);
+        Assert.Same(tvdb, resolved[1]);
+
+        var tvdbFirst = registry.Resolve(new[] { "tvdb", "tmdb" });
+        Assert.Same(tvdb, tvdbFirst[0]);
+        Assert.Same(Fake, tvdbFirst[1]);
+    }
+
+    [Fact]
+    public void CreateDefault_WithTvdbOnly_ConfiguresTvdbAndLeavesTmdbKnownButUnconfigured()
+    {
+        var tvdb = new FakeMetadataProvider(new Dictionary<string, MovieMetadata>());
+        var registry = MetadataProviderRegistry.CreateDefault(null, tvdb);
+
+        Assert.False(registry.IsConfigured("tmdb"));
+        Assert.True(registry.IsConfigured("tvdb"));
+        Assert.Equal(new[] { "tvdb" }, registry.ConfiguredIds);
+
+        var descriptors = registry.Describe(new[] { "tmdb", "tvdb" });
+        Assert.Equal(2, descriptors.Count);
+        Assert.False(descriptors[0].Configured); // tmdb
+        Assert.True(descriptors[1].Configured);  // tvdb
+    }
+
+    [Fact]
     public async Task Resolver_AppliesDefaultOrderWhenNoSettingsRowExists()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

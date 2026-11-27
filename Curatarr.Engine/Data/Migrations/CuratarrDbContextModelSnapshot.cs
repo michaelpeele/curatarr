@@ -397,6 +397,9 @@ namespace Curatarr.Engine.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("MetadataProvider")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Networks")
                         .HasColumnType("TEXT");
 
@@ -404,6 +407,9 @@ namespace Curatarr.Engine.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PosterUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderItemId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ProductionCompanies")

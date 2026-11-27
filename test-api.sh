@@ -146,6 +146,69 @@ missing|{"order":["tmdb"]}
 wrong-arity|{"order":["tmdb","tvdb","tmdb"]}
 INVALID_ORDERS
 
+section "3d) Metadata provider snapshot: TVDB known but unconfigured, match validation"
+SNAP_JSON=$(curl -s -b "$COOKIES" "$BASE/api/settings/metadata-providers")
+echo "$SNAP_JSON"
+TVDB_CONFIGURED=$(echo "$SNAP_JSON" | python3 -c "
+import sys, json
+snap = json.load(sys.stdin)
+tvdb = [p for p in snap['providers'] if p['id'] == 'tvdb']
+print('missing' if not tvdb else ('yes' if tvdb[0]['configured'] else 'no'))
+")
+if [ "$TVDB_CONFIGURED" = "no" ]; then
+  echo "  -> PASS: TVDB is a known provider and stays configured:false without a key"
+elif [ "$TVDB_CONFIGURED" = "yes" ]; then
+  echo "  -> PASS: TVDB is configured (a TVDB key is set in this sandbox)"
+else
+  echo "  -> FAIL: provider snapshot does not include TVDB"
+  exit 1
+fi
+
+# Match validation: unknown provider and TVDB-without-item-id must 400.
+# Both are pure validation paths, safe against any database state.
+MATCH_CODE=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIES" -X POST "$BASE/api/metadata/match" \
+  -H "Content-Type: application/json" \
+  -d '{"sourceItemId":"no-such-row","tmdbId":123,"mediaType":"Movie","title":"X","provider":"unknown-provider"}')
+if [ "$MATCH_CODE" = "400" ]; then
+  echo "  -> PASS: match with an unknown provider returns 400"
+else
+  echo "  -> FAIL: expected 400 for unknown provider, got $MATCH_CODE"
+  exit 1
+fi
+MATCH_CODE=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIES" -X POST "$BASE/api/metadata/match" \
+  -H "Content-Type: application/json" \
+  -d '{"sourceItemId":"no-such-row","mediaType":"Movie","title":"X","provider":"tvdb"}')
+if [ "$MATCH_CODE" = "400" ]; then
+  echo "  -> PASS: TVDB match without providerItemId returns 400"
+else
+  echo "  -> FAIL: expected 400 for TVDB match without providerItemId, got $MATCH_CODE"
+  exit 1
+fi
+
+# Search: when any provider is configured the candidates must carry provider
+# fields; with none configured (no TMDB/TVDB keys) the available=false shape
+# is returned. Both shapes are valid; the payload decides the check.
+SEARCH_JSON=$(curl -s -b "$COOKIES" "$BASE/api/metadata/search?query=Test&mediaType=Movie")
+echo "$SEARCH_JSON" | head -c 400; echo
+SEARCH_SHAPE=$(echo "$SEARCH_JSON" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+if data.get('available') is False:
+    print('unavailable')
+elif all(('provider' in r and 'providerItemId' in r) for r in data.get('results', [])):
+    print('providers-tagged')
+else:
+    print('missing-provider-fields')
+")
+if [ "$SEARCH_SHAPE" = "unavailable" ]; then
+  echo "  -> PASS: no provider keys configured, available=false shape returned"
+elif [ "$SEARCH_SHAPE" = "providers-tagged" ]; then
+  echo "  -> PASS: search candidates carry provider and providerItemId fields"
+else
+  echo "  -> FAIL: search candidates are missing provider fields"
+  exit 1
+fi
+
 section "4) Create a virtual library (Admin-only endpoint)"
 LIBRARY_JSON=$(curl -s -b "$COOKIES" -X POST "$BASE/api/virtual-libraries" \
   -H "Content-Type: application/json" \

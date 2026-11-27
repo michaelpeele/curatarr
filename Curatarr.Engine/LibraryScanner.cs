@@ -93,6 +93,8 @@ public partial class LibraryScanner
     // Title candidates come from providers in registry order. First non-null
     // match wins; a failed provider does not block later providers. With a
     // single configured provider this is the previous lookup behaviour.
+    // The winning provider's registry id is stamped onto the match so rows
+    // can record which provider produced it.
     private async Task<MovieMetadata?> SearchMovieWithProvidersAsync(
         IReadOnlyList<IMetadataProvider> providers, string title, int? year, string folder, CancellationToken ct)
     {
@@ -102,12 +104,17 @@ public partial class LibraryScanner
             try
             {
                 var match = await provider.SearchMovieAsync(title, year, ct);
-                if (match is not null) return match;
+                if (match is not null)
+                {
+                    return string.IsNullOrEmpty(match.Provider)
+                        ? match with { Provider = provider.ProviderId }
+                        : match;
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Metadata lookup failed for '{Folder}' via {Provider}", folder, provider.GetType().Name);
+                _logger.LogWarning(ex, "Metadata lookup failed for '{Folder}' via {Provider}", folder, provider.ProviderId);
             }
         }
         return null;
@@ -122,16 +129,36 @@ public partial class LibraryScanner
             try
             {
                 var match = await provider.SearchShowAsync(showTitle, ct);
-                if (match is not null) return match;
+                if (match is not null)
+                {
+                    return string.IsNullOrEmpty(match.Provider)
+                        ? match with { Provider = provider.ProviderId }
+                        : match;
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Metadata lookup failed for show '{Folder}' via {Provider}", folder, provider.GetType().Name);
+                _logger.LogWarning(ex, "Metadata lookup failed for show '{Folder}' via {Provider}", folder, provider.ProviderId);
             }
         }
         return null;
     }
+
+    // TVDB-only matches carry no TmdbId (0); the provider item id is then the
+    // only stable external reference. Null Provider on legacy/fake matches
+    // with a TMDB id still records as "tmdb" for consistency.
+    private static (string? Provider, string? ProviderItemId) ProviderFields(MovieMetadata? meta) =>
+        meta is null
+            ? (null, null)
+            : (meta.Provider ?? (meta.TmdbId > 0 ? "tmdb" : null),
+               meta.ProviderItemId ?? (meta.TmdbId > 0 ? meta.TmdbId.ToString() : null));
+
+    private static (string? Provider, string? ProviderItemId) ProviderFields(ShowMetadata? meta) =>
+        meta is null
+            ? (null, null)
+            : (meta.Provider ?? (meta.TmdbId > 0 ? "tmdb" : null),
+               meta.ProviderItemId ?? (meta.TmdbId > 0 ? meta.TmdbId.ToString() : null));
 
     private async Task<List<SourceItem>> ScanMoviesAsync(
         SourceRoot root, DirectoryInfo rootDir, IReadOnlyList<IMetadataProvider> providers,
@@ -174,6 +201,7 @@ public partial class LibraryScanner
                 var displayTitle = meta?.Title ?? title;
                 var itemId = StableId(root.Id, relativePath);
                 var displayYear = meta?.Year ?? year;
+                var (matchProvider, matchProviderItemId) = ProviderFields(meta);
 
                 if (onProgress is not null)
                     await onProgress(new ScanProgressEvent(
@@ -188,7 +216,9 @@ public partial class LibraryScanner
                     MediaType = MediaKind.Movie,
                     Title = displayTitle,
                     Year = displayYear,
-                    TmdbId = meta?.TmdbId,
+                    TmdbId = meta?.TmdbId is > 0 ? meta.TmdbId : null,
+                    MetadataProvider = matchProvider,
+                    ProviderItemId = matchProviderItemId,
                     PosterUrl = meta?.PosterUrl,
                     Overview = meta?.Overview,
                     GenreIds = meta?.GenreIds != null && meta.GenreIds.Count > 0
@@ -244,6 +274,7 @@ public partial class LibraryScanner
 
                 var (showTitle, _) = ParseTitleYear(showDir.Name);
                 var showMeta = await SearchShowWithProvidersAsync(providers, showTitle, showDir.Name, ct);
+                var (showProvider, showProviderItemId) = ProviderFields(showMeta);
 
                 var episodeItems = new List<SourceItem>();
                 foreach (var seasonDir in showDir.GetDirectories())
@@ -268,7 +299,9 @@ public partial class LibraryScanner
                             ShowTitle = showMeta?.Title ?? showTitle,
                             SeasonNumber = seasonNum,
                             EpisodeNumber = episodeNum,
-                            TmdbId = showMeta?.TmdbId,
+                            TmdbId = showMeta?.TmdbId is > 0 ? showMeta.TmdbId : null,
+                            MetadataProvider = showProvider,
+                            ProviderItemId = showProviderItemId,
                             PosterUrl = showMeta?.PosterUrl,
                             Overview = showMeta?.Overview,
                             GenreIds = showMeta?.GenreIds != null && showMeta.GenreIds.Count > 0

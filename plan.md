@@ -45,9 +45,9 @@ Order matters: the provider registry and settings come first, TVDB builds on it,
 Match wiring consumes the finished chain.
 
 - [x] Add provider registry and priority settings — see [PLAN-metadata-provider-priority-settings.md](.project_documents/PLAN-metadata-provider-priority-settings.md) [sprint:matching]
-- [ ] Add TVDB as a fallback metadata matcher — see [PLAN-tvdb-fallback-matcher.md](.project_documents/PLAN-tvdb-fallback-matcher.md) [sprint:matching]
+- [x] Add TVDB as a fallback metadata matcher — see [PLAN-tvdb-fallback-matcher.md](.project_documents/PLAN-tvdb-fallback-matcher.md) [sprint:matching]
 - [ ] Fix unmatched-show matching and scan self-correction — see [PLAN-unmatched-show-match-self-correction.md](.project_documents/PLAN-unmatched-show-match-self-correction.md) [sprint:matching]
-- [ ] (validation: Backend) [Backend] Validation [sprint:matching]
+- [x] (validation: Backend) [Backend] Validation [sprint:matching]
 
 ## Sprint: library grid and reporting UI — sprint:grid
 

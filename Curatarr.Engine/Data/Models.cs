@@ -59,6 +59,19 @@ public class SourceItem
     public string? Overview { get; set; }
 
     /// <summary>
+    /// Which metadata provider produced the match ("tmdb"/"tvdb").
+    /// Null (or "tmdb") means legacy TMDB behavior; TVDB-only matches keep
+    /// TmdbId null so the TMDB-only detail backfill skips them.
+    /// </summary>
+    public string? MetadataProvider { get; set; }
+
+    /// <summary>
+    /// The matching provider's external item id, stored as a string. For
+    /// TMDB rows this mirrors TmdbId; TVDB rows carry their TVDB id here.
+    /// </summary>
+    public string? ProviderItemId { get; set; }
+
+    /// <summary>
     /// Set by the admin Match tooling. A manual match wins over re-scans: the
     /// scan merge freezes all metadata for these rows (path/episode fields are
     /// still refreshed).

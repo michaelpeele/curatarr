@@ -4,11 +4,24 @@ using Curatarr.Engine.Data;
 
 namespace Curatarr.Engine;
 
-public record MovieMetadata(int TmdbId, string Title, int? Year, string? PosterUrl, string? Overview, List<int>? GenreIds = null);
-public record ShowMetadata(int TmdbId, string Title, string? PosterUrl, string? Overview, List<int>? GenreIds = null);
+public record MovieMetadata(
+    int TmdbId, string Title, int? Year, string? PosterUrl, string? Overview,
+    List<int>? GenreIds = null,
+    string? Provider = null,        // stable registry id ("tmdb"/"tvdb"); null = legacy TMDB
+    string? ProviderItemId = null); // provider's external id, stored on matched rows
 
-/// <summary>One candidate returned by the admin Match tooling.</summary>
-public sealed record TitleSearchResult(string MediaType, int TmdbId, string Title, int? Year, string? PosterUrl, string? Overview);
+public record ShowMetadata(
+    int TmdbId, string Title, string? PosterUrl, string? Overview,
+    List<int>? GenreIds = null,
+    string? Provider = null,
+    string? ProviderItemId = null);
+
+/// <summary>One candidate returned by the admin Match tooling. TVDB
+/// candidates carry TmdbId 0 and their TVDB id in ProviderItemId.</summary>
+public sealed record TitleSearchResult(
+    string MediaType, int TmdbId, string Title, int? Year, string? PosterUrl, string? Overview,
+    string? Provider = null,
+    string? ProviderItemId = null);
 
 /// <summary>
 /// Everything the catalog filter UI needs beyond scan-time metadata:
@@ -42,6 +55,9 @@ public record TitleDetails(
 
 public interface IMetadataProvider
 {
+    /// <summary>Stable registry id ("tmdb"/"tvdb") recorded on matched rows.</summary>
+    string ProviderId { get; }
+
     Task<MovieMetadata?> SearchMovieAsync(string title, int? year, CancellationToken ct = default);
     Task<ShowMetadata?> SearchShowAsync(string title, CancellationToken ct = default);
     Task<IReadOnlyList<TitleSearchResult>> SearchTitlesAsync(string query, int? year, CancellationToken ct = default);
@@ -71,6 +87,8 @@ public class TmdbMetadataProvider : IMetadataProvider
             Timeout = TimeSpan.FromSeconds(10)
         };
     }
+
+    public string ProviderId => "tmdb";
 
     // Manual GetAsync + explicit status check (instead of GetFromJsonAsync)
     // so a failure includes TMDB's actual error body -- "Invalid API key:
@@ -114,8 +132,9 @@ public class TmdbMetadataProvider : IMetadataProvider
             Year: TryParseYear(match.ReleaseDate),
             PosterUrl: match.PosterPath is not null ? ImageBase + match.PosterPath : null,
             Overview: match.Overview,
-            GenreIds: null // Skip genre fetch to avoid doubling TMDB calls during scan
-        );
+            GenreIds: null, // Skip genre fetch to avoid doubling TMDB calls during scan
+            Provider: ProviderId,
+            ProviderItemId: match.Id.ToString());
     }
 
     public async Task<ShowMetadata?> SearchShowAsync(string title, CancellationToken ct = default)
@@ -130,8 +149,9 @@ public class TmdbMetadataProvider : IMetadataProvider
             Title: match.Name ?? title,
             PosterUrl: match.PosterPath is not null ? ImageBase + match.PosterPath : null,
             Overview: match.Overview,
-            GenreIds: null // Skip genre fetch to avoid doubling TMDB calls during scan
-        );
+            GenreIds: null, // Skip genre fetch to avoid doubling TMDB calls during scan
+            Provider: ProviderId,
+            ProviderItemId: match.Id.ToString());
     }
 
     /// <summary>Candidate list for the admin Match modal (movies + TV, ~10 total).</summary>
@@ -149,11 +169,13 @@ public class TmdbMetadataProvider : IMetadataProvider
 
         return (movieResponse?.Results?.Select(m => new TitleSearchResult(
                 "Movie", m.Id, m.Title ?? query, TryParseYear(m.ReleaseDate),
-                m.PosterPath is not null ? ImageBase + m.PosterPath : null, m.Overview))
+                m.PosterPath is not null ? ImageBase + m.PosterPath : null, m.Overview,
+                Provider: ProviderId, ProviderItemId: m.Id.ToString()))
                 ?? Enumerable.Empty<TitleSearchResult>())
             .Concat(tvResponse?.Results?.Select(t => new TitleSearchResult(
                 "Show", t.Id, t.Name ?? query, TryParseYear(t.FirstAirDate),
-                t.PosterPath is not null ? ImageBase + t.PosterPath : null, t.Overview))
+                t.PosterPath is not null ? ImageBase + t.PosterPath : null, t.Overview,
+                Provider: ProviderId, ProviderItemId: t.Id.ToString()))
                 ?? Enumerable.Empty<TitleSearchResult>())
             .Take(10)
             .ToList();
@@ -367,6 +389,8 @@ public class FakeMetadataProvider : IMetadataProvider
         _shows = shows ?? new Dictionary<string, ShowMetadata>();
     }
 
+    public string ProviderId => "tmdb";
+
     public Task<MovieMetadata?> SearchMovieAsync(string title, int? year, CancellationToken ct = default)
     {
         _movies.TryGetValue(title, out var meta);
@@ -390,4 +414,243 @@ public class FakeMetadataProvider : IMetadataProvider
 
     public Task<CatalogDetails?> GetCatalogDetailsAsync(int tmdbId, MediaKind mediaType, CancellationToken ct = default) =>
         Task.FromResult<CatalogDetails?>(null);
+}
+
+/// <summary>
+/// TVDB v4 (https://api4.thetvdb.com/v4) fallback provider. Match-only:
+/// it supplies title/year/poster/overview for movies and series, while all
+/// detail and catalog methods return null -- genre/rating/cast enrichment
+/// stays TMDB-only, and rows matched here keep TmdbId null so
+/// DetailsBackfill naturally skips them.
+///
+/// Auth: POST /v4/login with { apikey, pin? } returns a bearer token that is
+/// cached and reused; a 401 refreshes it once, and a 429 retries once after a
+/// short backoff. The key and PIN are only ever sent in the login body --
+/// never in URLs, exception messages or log lines.
+/// </summary>
+public class TvdbMetadataProvider : IMetadataProvider
+{
+    private const string DefaultBaseAddress = "https://api4.thetvdb.com/v4/";
+    private const int MaxAttempts = 2; // first try + one retry on 401/429
+    // TVDB v4 tokens are valid for about a month; refresh daily so expiry
+    // is handled proactively instead of waiting for a 401.
+    private static readonly TimeSpan TokenRefreshInterval = TimeSpan.FromHours(23);
+    private static readonly TimeSpan RateLimitBackoff = TimeSpan.FromMilliseconds(750);
+    private static readonly System.Text.Json.JsonSerializerOptions JsonWeb =
+        new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    private readonly HttpClient _http;
+    private readonly string _apiKey;
+    private readonly string? _pin;
+    private readonly SemaphoreSlim _tokenLock = new(1, 1);
+    private string? _token;
+    private DateTimeOffset _tokenObtainedAt;
+
+    public TvdbMetadataProvider(string apiKey, string? pin = null, HttpClient? httpClient = null)
+    {
+        // Fail fast and without echoing the (missing) value back.
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new ArgumentException("TVDB API key is required.", nameof(apiKey));
+        _apiKey = apiKey;
+        _pin = string.IsNullOrWhiteSpace(pin) ? null : pin;
+        _http = httpClient ?? new HttpClient
+        {
+            BaseAddress = new Uri(DefaultBaseAddress),
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+    }
+
+    public string ProviderId => "tvdb";
+
+    public async Task<MovieMetadata?> SearchMovieAsync(string title, int? year, CancellationToken ct = default)
+    {
+        var hit = (await SearchAsync(title, ct)).FirstOrDefault(h => MatchesKind(h, "movie") && YearMatches(h, year));
+        return hit is null ? null : MapMovie(hit);
+    }
+
+    public async Task<ShowMetadata?> SearchShowAsync(string title, CancellationToken ct = default)
+    {
+        var hit = (await SearchAsync(title, ct)).FirstOrDefault(h => MatchesKind(h, "series"));
+        return hit is null ? null : new ShowMetadata(
+            TmdbId: 0, // TVDB match -- no TMDB id exists for this title
+            Title: hit.Name ?? title,
+            PosterUrl: AbsoluteArtwork(hit.PosterUrl ?? hit.ImageUrl),
+            Overview: hit.Overview,
+            GenreIds: null,
+            Provider: ProviderId,
+            ProviderItemId: hit.TvdbId);
+    }
+
+    /// <summary>
+    /// One TVDB search round-trip; movie and series hits are returned in
+    /// TVDB's relevance order with their media type preserved so the Match
+    /// modal can label candidates. TmdbId stays 0 for TVDB candidates.
+    /// </summary>
+    public async Task<IReadOnlyList<TitleSearchResult>> SearchTitlesAsync(string query, int? year, CancellationToken ct = default)
+    {
+        var hits = await SearchAsync(query, ct);
+        return hits
+            .Where(h => MatchesKind(h, "movie") || MatchesKind(h, "series"))
+            .Where(h => YearMatches(h, year))
+            .Take(10)
+            .Select(h => new TitleSearchResult(
+                MediaType: MatchesKind(h, "movie") ? "Movie" : "Show",
+                TmdbId: 0,
+                Title: h.Name ?? query,
+                Year: ParseYear(h.Year),
+                PosterUrl: AbsoluteArtwork(h.PosterUrl ?? h.ImageUrl),
+                Overview: h.Overview,
+                Provider: ProviderId,
+                ProviderItemId: h.TvdbId))
+            .ToList();
+    }
+
+    // Match-only provider: details, credits and catalog enrichment are
+    // TMDB-only by design, so every detail path returns null and the
+    // callers (source-item details, DetailsBackfill) skip TVDB-only rows
+    // because they carry no TmdbId.
+    public Task<TitleDetails?> GetMovieDetailsAsync(int tmdbId, CancellationToken ct = default) =>
+        Task.FromResult<TitleDetails?>(null);
+
+    public Task<TitleDetails?> GetShowDetailsAsync(int tmdbId, CancellationToken ct = default) =>
+        Task.FromResult<TitleDetails?>(null);
+
+    public Task<CatalogDetails?> GetCatalogDetailsAsync(int tmdbId, MediaKind mediaType, CancellationToken ct = default) =>
+        Task.FromResult<CatalogDetails?>(null);
+
+    private async Task<List<TvdbSearchHit>> SearchAsync(string query, CancellationToken ct)
+    {
+        using var resp = await SendAsync(HttpMethod.Get, $"search?query={Uri.EscapeDataString(query)}", ct);
+        var payload = await resp.Content.ReadFromJsonAsync<TvdbSearchEnvelope>(JsonWeb, ct);
+        return payload?.Data ?? new List<TvdbSearchHit>();
+    }
+
+    // Sends an authenticated request with at most one retry: a 401 forces a
+    // token refresh (expired/revoked token) and a 429 waits briefly before
+    // the single retry. Anything else throws immediately.
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, CancellationToken ct)
+    {
+        var token = await GetTokenAsync(ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(method, url);
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            var resp = await _http.SendAsync(request, ct);
+            var code = (int)resp.StatusCode;
+
+            if (resp.IsSuccessStatusCode) return resp;
+            if (attempt < MaxAttempts - 1 && (code == 401 || code == 429))
+            {
+                resp.Dispose();
+                if (code == 401)
+                {
+                    token = await LoginAsync(ct); // forced refresh, ignores the cached token
+                }
+                else
+                {
+                    await Task.Delay(RateLimitBackoff, ct);
+                }
+                continue;
+            }
+
+            // TVDB error bodies never contain our credentials, and the
+            // request URL carries no key either -- the key only travels in
+            // the login body, which is never echoed here.
+            var body = (await resp.Content.ReadAsStringAsync(ct)).Trim();
+            if (body.Length > 300) body = body[..300];
+            throw new HttpRequestException(
+                $"TVDB request failed ({code} {resp.StatusCode}){(body.Length > 0 ? $": {body}" : "")}.");
+        }
+    }
+
+    // Returns a cached token when one is fresh enough; otherwise performs
+    // the login POST. The double-checked pattern keeps concurrent scans from
+    // logging in once per lookup.
+    private async Task<string> GetTokenAsync(CancellationToken ct)
+    {
+        if (HasFreshToken()) return _token!;
+        await _tokenLock.WaitAsync(ct);
+        try
+        {
+            if (HasFreshToken()) return _token!;
+            return await LoginAsync(ct);
+        }
+        finally
+        {
+            _tokenLock.Release();
+        }
+    }
+
+    private bool HasFreshToken() =>
+        _token is not null && DateTimeOffset.UtcNow - _tokenObtainedAt < TokenRefreshInterval;
+
+    private async Task<string> LoginAsync(CancellationToken ct)
+    {
+        var payload = new Dictionary<string, string> { ["apikey"] = _apiKey };
+        if (_pin is not null) payload["pin"] = _pin;
+
+        using var resp = await _http.PostAsJsonAsync("login", payload, ct);
+        if (!resp.IsSuccessStatusCode)
+            throw new HttpRequestException(
+                $"TVDB login failed ({(int)resp.StatusCode} {resp.StatusCode}). Check the TVDB API key and PIN configuration.");
+
+        var result = await resp.Content.ReadFromJsonAsync<TvdbLoginResponse>(JsonWeb, ct);
+        var token = result?.Data?.Token;
+        if (string.IsNullOrWhiteSpace(token))
+            throw new HttpRequestException("TVDB login succeeded but returned no bearer token.");
+
+        _token = token;
+        _tokenObtainedAt = DateTimeOffset.UtcNow;
+        return token;
+    }
+
+    // TVDB search results mix movies, series, people and artworks; filter to
+    // the requested entity type. A hit with no recognizable type is kept only
+    // when we are not filtering (SearchTitlesAsync filters both ways itself).
+    private static bool MatchesKind(TvdbSearchHit hit, string kind)
+    {
+        var type = hit.Type ?? hit.PrimaryType ?? hit.EntityType;
+        return type is null || type.Contains(kind, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool YearMatches(TvdbSearchHit hit, int? year) =>
+        year is null || ParseYear(hit.Year) is null || ParseYear(hit.Year) == year;
+
+    private static MovieMetadata MapMovie(TvdbSearchHit hit) => new(
+        TmdbId: 0,
+        Title: hit.Name ?? "",
+        Year: ParseYear(hit.Year),
+        PosterUrl: AbsoluteArtwork(hit.PosterUrl ?? hit.ImageUrl),
+        Overview: hit.Overview,
+        GenreIds: null,
+        Provider: "tvdb",
+        ProviderItemId: hit.TvdbId);
+
+    // TVDB search responses return absolute artwork URLs; older payloads
+    // sometimes carry a bare path, so prefix the artwork host when needed.
+    private static string? AbsoluteArtwork(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        return url.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? url
+            : "https://www.thetvdb.com" + (url.StartsWith('/') ? url : "/" + url);
+    }
+
+    private static int? ParseYear(string? year) =>
+        int.TryParse(year?[..Math.Min(4, year.Length)], out var y) ? y : null;
+
+    private record TvdbLoginResponse(TvdbLoginData? Data);
+    private record TvdbLoginData(string? Token);
+
+    private record TvdbSearchEnvelope(List<TvdbSearchHit>? Data);
+    private record TvdbSearchHit(
+        [property: JsonPropertyName("tvdb_id")] string? TvdbId,
+        string? Name,
+        string? Year,
+        [property: JsonPropertyName("poster_url")] string? PosterUrl,
+        [property: JsonPropertyName("image_url")] string? ImageUrl,
+        string? Overview,
+        string? Type,
+        [property: JsonPropertyName("primary_type")] string? PrimaryType,
+        [property: JsonPropertyName("entity_type")] string? EntityType);
 }

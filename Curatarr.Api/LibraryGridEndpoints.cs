@@ -56,7 +56,10 @@ public static class LibraryGridEndpoints
             if (!string.IsNullOrWhiteSpace(rating)) query = query.Where(i => i.Rating == rating);
             if (!string.IsNullOrWhiteSpace(studio)) query = query.Where(i => i.ProductionCompanies != null && i.ProductionCompanies.Contains(studio));
             if (!string.IsNullOrWhiteSpace(network)) query = query.Where(i => i.Networks != null && i.Networks.Contains(network));
-            if (unmatched == true) query = query.Where(i => i.TmdbId == null || i.TmdbId <= 0);
+            // "Unmatched" = no provider produced a match: legacy rows have no
+            // TmdbId, while TVDB-only matches carry MetadataProvider instead
+            // and must NOT reappear in this view.
+            if (unmatched == true) query = query.Where(i => (i.TmdbId == null || i.TmdbId <= 0) && i.MetadataProvider == null);
 
             var genres = ParseGenres(http);
             if (genres.Count > 0)
@@ -144,7 +147,10 @@ public static class LibraryGridEndpoints
                         : i.SeasonNumber != null || i.EpisodeNumber != null));
             }
 
-            if (unmatched == true) query = query.Where(i => i.TmdbId == null || i.TmdbId <= 0);
+            // "Unmatched" = no provider produced a match: legacy rows have no
+            // TmdbId, while TVDB-only matches carry MetadataProvider instead
+            // and must NOT reappear in this view.
+            if (unmatched == true) query = query.Where(i => (i.TmdbId == null || i.TmdbId <= 0) && i.MetadataProvider == null);
 
             var raw = await query.Select(i => new
             {

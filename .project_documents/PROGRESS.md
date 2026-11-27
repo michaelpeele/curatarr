@@ -1,5 +1,104 @@
 # Curatarr — Progress
 
+## TVDB fallback metadata matcher — implementation verification 2026-11-27
+
+### Code and build
+
+- `Curatarr.Engine/MetadataProvider.cs`: `TitleSearchResult`, `ShowMetadata`, and `MovieMetadata`
+  gained additive `Provider` / `ProviderItemId` fields; `IMetadataProvider` gained
+  `ProviderId { get; }` (TMDB stamps `Provider="tmdb"`; `FakeMetadataProvider` keeps
+  `ProviderId="tmdb"` so legacy behaviour is unchanged). New `TvdbMetadataProvider` implements
+  `IMetadataProvider` against TVDB API v4 (`https://api4.thetvdb.com/v4`): `POST /v4/login` with
+  `{apikey, pin?}`, bearer token cached behind a `SemaphoreSlim` and refreshed on 401 or expiry,
+  series/movie search mapped to the shared records (type filter, year filter, relative poster
+  paths prefixed with `https://www.thetvdb.com`), 429 handled with a single retry after 750 ms,
+  details/catalog methods return `null` (TVDB is match-only). API key and PIN never appear in
+  exception messages or log lines.
+- `MetadataProviderRegistry.CreateDefault` accepts an optional TVDB provider and registers it when
+  supplied; the TMDB-only overload behaviour is kept. `MetadataProviderResolver` and
+  `SingleMetadataProviderResolver` are unchanged.
+- `SourceItem` gains additive `MetadataProvider` (string, nullable; null/"tmdb" = legacy TMDB) and
+  `ProviderItemId` (string). Migration `20261127061837_AddMetadataProviderFields` (hand-written,
+  patterned on `20261127052902_AddMetadataProviderSettings`) plus Designer and
+  `CuratarrDbContextModelSnapshot.cs` update. `TmdbId` behaviour is unchanged; TVDB-only rows
+  leave `TmdbId` null.
+- `LibraryScanner`: movie and show match helpers iterate the resolved provider chain in saved
+  order; the first usable candidate wins (throw / empty / typed null = "no usable match"). Rows
+  store `TmdbId`, `MetadataProvider`, `ProviderItemId`. Scope additions found during verification:
+  the unmatched filter in `Curatarr.Api/LibraryGridEndpoints.cs` (2 sites) now also requires
+  `MetadataProvider == null` so a stored TVDB-only match does not reappear as unmatched, and the
+  three `/api/source-items` projections in `Program.cs` expose `metadataProvider` /
+  `providerItemId`. Scan merge was extracted to `public static class ScanMerge` in
+  `LibraryScanner.cs`, which copies provider fields only when `!ManuallyMatched` (a TVDB-only
+  manual match survives rescan).
+- `Curatarr.Api/Program.cs`: reads `Tvdb:ApiKey` / `Tvdb:Pin` (env `Tvdb__ApiKey` /
+  `Tvdb__Pin`, same pattern as TMDB), builds `TvdbMetadataProvider` only when the key is present,
+  startup diagnostic is masked with no secret material, provider passed into
+  `MetadataProviderRegistry.CreateDefault`. `/api/metadata/search` catches per-provider errors and
+  returns `{available, results, errors:[{provider,error}]}`; dedup key is
+  (MediaType, Provider, ProviderItemId). `/api/metadata/match` accepts optional `provider` /
+  `providerItemId` (defaults preserve TMDB backward compatibility), validates the provider id
+  against known ids, requires `providerItemId` for `tvdb`, sets `TmdbId` null for non-TMDB
+  matches, stores the provider fields on all touched rows, and writes an Activity record naming
+  the provider. Detail/backfill/source-item-details endpoints remain TMDB-only.
+- `MetadataProviderEndpoints.cs` untouched: the settings snapshot is still derived purely from the
+  registry, so unconfigured TVDB stays listed with `configured: false` and is skipped by
+  resolution. `Curatarr.Web MetadataProvidersPage.tsx` needed no change (renders from snapshot).
+- Web: `client.ts` threads `provider`/`providerItemId` through `TitleSearchResult`,
+  `MetadataSearchResponse.errors`, `ApplyMatchRequest` (tmdbId now optional), and `SourceItem`.
+  `PosterGrid.tsx` Match modal shows a provider badge (TMDB/TVDB) per candidate, sends
+  `provider`/`providerItemId` on apply (tmdbId only for TMDB), surfaces per-provider errors, and
+  toasts `Matched X via TVDB.` for non-TMDB matches.
+- New tests: `TvdbMetadataProviderTests.cs` (12 tests, fake `HttpMessageHandler`: login, search
+  mapping, 401 refresh, 429 retry, no-credential construction) and `MetadataFallbackTests.cs`
+  (TMDB-first order, TMDB empty -> TVDB fallback, TMDB error -> TVDB fallback, both fail ->
+  unmatched, unconfigured TVDB skipped, TVDB-only match survives rescan with `TmdbId` null and
+  detail columns null). `MetadataProviderRegistryTests.cs` extended with TVDB registration tests.
+- Deployment files untouched: `Tvdb:ApiKey` reads from configuration, so a compose/env addition is
+  only needed when an operator actually sets a key (`Tvdb__ApiKey`, mirroring `TMDB__ApiKey`).
+
+### Commands and results
+
+- Unit suite (SDK container, per TESTING.md):
+  `docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test
+  Curatarr.Tests/Curatarr.Tests.csproj --nologo` -> `Passed! - Failed: 0, Passed: 175,
+  Skipped: 0, Total: 175`, exit `0` (154 prior + 21 new: 12 TVDB provider, fallback-chain/ScanMerge
+  tests, TVDB registration tests).
+- `docker compose build api web` PASSED. Sandbox promotion:
+  `ADMIN_EMAIL=michael@example.com ./scripts/promote.sh --sandbox-only` PASSED (recreated sandbox
+  from the new images, waited for `:5001/api/bootstrapped`, smoke checks green; note the default
+  admin email receives 401 in the sandbox, so `ADMIN_EMAIL` must be overridden).
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` PASSED, then
+  `BASE=http://localhost:5001 ./test-api.sh` PASSED all sections, including the new section 3d:
+  TVDB listed `configured:false`, unknown provider id -> 400, `tvdb` without `providerItemId` ->
+  400, search candidates carry `provider` + `providerItemId`.
+- Live curl checks against the sandbox: `GET /api/metadata/search?query=Backrooms&mediaType=Show`
+  returned TMDB-first candidates with `provider:"tmdb"` and `providerItemId:"343831"`. Sandbox-only
+  probe file created inside `curatarr-sandbox-api`, scanned, then
+  `POST /api/metadata/match` with `provider:"tvdb"`, `providerItemId:"34567"` stored the row as
+  `{tmdbId:null, metadataProvider:"tvdb", providerItemId:"34567", rating:null, cast:null}`; a
+  rescan left it matched (`ManuallyMatched` frozen). Activity recorded
+  `Matched 1 row(s) to 'The Backrooms (TVDB)' (TVDB 34567)`. Probe files and source root deleted
+  afterwards.
+- No-TMDB-key shape: throwaway container `curatarr-nokey` (from `curatarr-api:latest`, port 5002,
+  no provider keys) bootstrapped; `/api/metadata/search` returned
+  `{"available":false,"results":[],"errors":[]}`; snapshot listed both providers unconfigured;
+  startup logs contained no secret material. Container removed.
+- Web: served bundle `assets/index-CPfbWHSO.js` contains `providerItemId` and the new toast
+  strings. Playwright (chromium) on the sandbox UI: login as `michael@example.com`, Settings ->
+  Metadata Providers shows TVDB with `Needs credentials`; Match modal from Unmatched Movies,
+  searching `Inception` rendered 10 candidates each with a `TMDB` badge, zero console errors
+  (only the benign pre-login 401 probe). Screenshot: `/tmp/match-modal2.png`.
+
+### Blocked / not verified
+
+- Live TVDB API fallback cannot be exercised in this sandbox: there are no TVDB credentials
+  (`Tvdb:ApiKey`) available. The fallback cases (empty result, API error, 401 refresh, 429 retry)
+  are covered by `TvdbMetadataProviderTests` and `MetadataFallbackTests` against fake HTTP
+  handlers and fake providers; the stored TVDB-only match path was verified end-to-end via
+  `/api/metadata/match` with `provider:"tvdb"` as recorded above. Recorded as blocked for manual
+  operator verification when a TVDB key is added.
+
 ## Sprint baseline validation — 2026-11-27
 
 - Command: `docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo`

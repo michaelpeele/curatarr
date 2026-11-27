@@ -123,7 +123,8 @@ export interface CalendarEventsParams {
   mediaType?: MediaKind | null;
 }
 
-/** One TMDB candidate shown in the admin Match modal. */
+/** One metadata candidate shown in the admin Match modal. TMDB candidates
+ * carry tmdbId; TVDB candidates carry tmdbId 0 plus providerItemId. */
 export interface TitleSearchResult {
   mediaType: "Movie" | "Show";
   tmdbId: number;
@@ -131,22 +132,35 @@ export interface TitleSearchResult {
   year: number | null;
   posterUrl: string | null;
   overview: string | null;
+  provider?: string | null;
+  providerItemId?: string | null;
+}
+
+/** One provider that failed during a search; shown in the Match modal. */
+export interface MetadataSearchError {
+  provider: string;
+  error: string;
 }
 
 export interface MetadataSearchResponse {
   available: boolean;
   results: TitleSearchResult[];
+  errors?: MetadataSearchError[];
 }
 
 export interface ApplyMatchRequest {
   sourceItemId?: string;
   representativeId?: string;
-  tmdbId: number;
+  /** Required for TMDB matches; other providers omit it. */
+  tmdbId?: number;
   mediaType: MediaKind;
   title: string;
   year?: number | null;
   posterUrl?: string | null;
   overview?: string | null;
+  /** Defaults to "tmdb" server-side when omitted. */
+  provider?: string;
+  providerItemId?: string | null;
 }
 
 /** One known metadata provider and whether its credentials are configured. */
@@ -176,6 +190,10 @@ export interface SourceItem {
   seasonNumber: number | null;
   episodeNumber: number | null;
   tmdbId: number | null;
+  /** Which provider matched ("tmdb"/"tvdb"); null = legacy TMDB row. */
+  metadataProvider?: string | null;
+  /** The matching provider's external item id (TVDB id or stringified TMDB id). */
+  providerItemId?: string | null;
   posterUrl: string | null;
   overview: string | null;
   /** Present on the list DTO; used to dedupe unnumbered episodes across roots. */
