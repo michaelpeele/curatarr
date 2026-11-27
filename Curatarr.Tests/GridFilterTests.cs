@@ -115,7 +115,7 @@ public class GridFilterTests
     [Fact]
     public void Sort_title_drops_leading_article_for_ordering()
     {
-        Assert.Equal("Cat in the hat", GridFilters.SortTitle("The cat in the hat"));
+        Assert.Equal("cat in the hat", GridFilters.SortTitle("The cat in the hat"));
         Assert.Equal("Title", GridFilters.SortTitle("A Title"));
         Assert.Equal("Example", GridFilters.SortTitle("An Example"));
         Assert.Equal("Cinderella", GridFilters.SortTitle("Cinderella"));

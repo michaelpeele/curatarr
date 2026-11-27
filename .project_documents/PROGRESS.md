@@ -1,5 +1,15 @@
 # Curatarr — Progress
 
+## Test baseline — restored 2026-11-26
+
+- `GridFilters.SortTitle` is case-preserving: it drops a leading `The`/`A`/`An` and returns the
+  remainder unchanged. Safe because `LibraryEntriesQuery` compares sort keys with
+  `StringComparison.OrdinalIgnoreCase`, so capitalization does not affect ordering. Updated
+  `GridFilterTests.Sort_title_drops_leading_article_for_ordering` to the real value
+  (`cat in the hat`).
+- `LibraryRuleTests.Migration_applies_cleanly_to_throwaway_sqlite` now asserts every discovered
+  migration is applied and that `AddActivityEvents` remains among them.
+
 ## UAT UI follow-ups — logged 2026-11-20
 
 - [ ] **Rule page Sync button.** Add a Sync control next to the `Library` dropdown on

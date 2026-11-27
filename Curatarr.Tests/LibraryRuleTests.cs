@@ -250,7 +250,11 @@ public class LibraryRuleTests
         Assert.Contains("SetByRule", approvalColumns);
         Assert.Contains("SetByRule", hiddenColumns);
         Assert.Contains("UnhideRequestedAt", hiddenColumns);
-        Assert.Contains("AddActivityEvents", db.Database.GetAppliedMigrations().Last());
+        var allMigrations = db.Database.GetMigrations().ToList();
+        var appliedMigrations = db.Database.GetAppliedMigrations().ToList();
+        Assert.Equal(allMigrations.Count, appliedMigrations.Count);
+        Assert.All(allMigrations, m => Assert.Contains(m, appliedMigrations));
+        Assert.Contains(appliedMigrations, m => m.EndsWith("_AddActivityEvents"));
     }
 
     private static SqliteConnection OpenDatabase(out CuratarrDbContext db)
