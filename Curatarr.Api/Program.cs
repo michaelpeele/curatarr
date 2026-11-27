@@ -137,7 +137,19 @@ builder.Services.AddSingleton<IMetadataProvider>(_ =>
         ? new FakeMetadataProvider(new Dictionary<string, MovieMetadata>(), new Dictionary<string, ShowMetadata>())
         : new TmdbMetadataProvider(tmdbApiKey));
 
-builder.Services.AddScoped<LibraryScanner>();
+// Single registry owns known ids/default order/validation. The scoped
+// resolver reads the saved row and yields configured providers in that order.
+builder.Services.AddSingleton(sp =>
+{
+    var tmdb = string.IsNullOrWhiteSpace(tmdbApiKey)
+        ? null
+        : sp.GetRequiredService<IMetadataProvider>();
+    return MetadataProviderRegistry.CreateDefault(tmdb);
+});
+builder.Services.AddScoped<IMetadataProviderResolver, MetadataProviderResolver>();
+builder.Services.AddScoped<LibraryScanner>(sp => new LibraryScanner(
+    sp.GetRequiredService<IMetadataProviderResolver>(),
+    sp.GetService<Microsoft.Extensions.Logging.ILogger<LibraryScanner>>()));
 builder.Services.AddScoped<SymlinkEngine>();
 builder.Services.AddSingleton<ReconcileGate>();
 builder.Services.AddSingleton<PlexService>();
@@ -234,6 +246,7 @@ app.MapCalendarEndpoints();     // Calendar from metadata (read-only slice)
 app.MapLibraryRuleEndpoints(); // Sprint 6 #1: per-library automatic rules
 app.MapActivityEndpoints(); // Sprint 5 #1: Activity feed + scan status
 app.MapLogEndpoints();       // Sprint 5 #2: Logs ring + config
+app.MapMetadataProviderEndpoints(); // Settings: metadata provider priority
 
 // =========================================================================
 // Auth
@@ -822,10 +835,12 @@ app.MapGet("/api/source-item-details", async (string id, CuratarrDbContext db, I
     });
 }).RequireAuthorization();
 
-// Admin-only: TMDB candidate search for the Match modal. A no-key (Fake)
-// provider reports available=false so the UI can explain why search is off.
+// Admin-only: candidate search for the Match modal. Providers come from
+// the registry in the saved priority order. No configured provider reports
+// available=false so the UI can explain why search is off.
 app.MapGet("/api/metadata/search", async (
-    string query, int? year, string? mediaType, IMetadataProvider metadata, CancellationToken ct) =>
+    string query, int? year, string? mediaType,
+    IMetadataProviderResolver resolver, MetadataProviderRegistry registry, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(query)) return Results.BadRequest(new { error = "query is required" });
 
@@ -839,10 +854,21 @@ app.MapGet("/api/metadata/search", async (
         else return Results.BadRequest(new { error = "mediaType must be Movie, Show or Anime" });
     }
 
-    if (metadata is not TmdbMetadataProvider)
+    var order = await resolver.GetOrderAsync(ct);
+    var providers = registry.Resolve(order);
+    if (providers.Count == 0)
         return Results.Ok(new { available = false, results = Array.Empty<TitleSearchResult>() });
 
-    var results = await metadata.SearchTitlesAsync(query.Trim(), year, ct);
+    var results = new List<TitleSearchResult>();
+    var seen = new HashSet<(string MediaType, int TmdbId)>();
+    foreach (var provider in providers)
+    {
+        foreach (var candidate in await provider.SearchTitlesAsync(query.Trim(), year, ct))
+        {
+            if (seen.Add((candidate.MediaType, candidate.TmdbId)))
+                results.Add(candidate);
+        }
+    }
     if (wanted is not null) results = results.Where(r => r.MediaType == wanted).ToList();
     return Results.Ok(new { available = true, results });
 }).RequireAuthorization(p => p.RequireRole("Admin"));

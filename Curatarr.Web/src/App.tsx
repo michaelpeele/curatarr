@@ -15,6 +15,7 @@ import { RulesPage } from "./components/RulesPage";
 import { FirstBootWizard } from "./components/FirstBootWizard";
 import { ActivityPage } from "./components/ActivityPage";
 import { LogsPage } from "./components/LogsPage";
+import { MetadataProvidersPage } from "./components/MetadataProvidersPage";
 import { useViewport } from "./lib/useViewport";
 
 export default function App() {
@@ -380,6 +381,7 @@ function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view === "settings-plex" && <PlexPage />}
           {view === "settings-activity" && <ActivityPage />}
           {view === "settings-logs" && <LogsPage />}
+          {view === "settings-metadata-providers" && <MetadataProvidersPage />}
         </main>
         <BottomBar
           libraries={libraries}

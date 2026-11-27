@@ -30,16 +30,23 @@ public record ScanProgressEvent(string Id, string Title, string? PosterUrl, int?
 /// </summary>
 public partial class LibraryScanner
 {
-    private readonly IMetadataProvider _metadata;
+    private readonly IMetadataProviderResolver _providerResolver;
     private readonly ILogger<LibraryScanner> _logger;
     private static readonly string[] VideoExtensions = [".mkv", ".mp4", ".avi", ".m4v"];
     private const int MaxConcurrency = 8;
     private const int LogEveryN = 50;
 
-    public LibraryScanner(IMetadataProvider metadata, ILogger<LibraryScanner>? logger = null)
+    public LibraryScanner(IMetadataProviderResolver providerResolver, ILogger<LibraryScanner>? logger = null)
     {
-        _metadata = metadata;
+        _providerResolver = providerResolver;
         _logger = logger ?? NullLogger<LibraryScanner>.Instance;
+    }
+
+    // Kept for demo/unit callers that construct a scanner directly with one
+    // provider. API DI uses the resolver constructor above.
+    public LibraryScanner(IMetadataProvider metadata, ILogger<LibraryScanner>? logger = null)
+        : this(new SingleMetadataProviderResolver(metadata), logger)
+    {
     }
 
     public async Task<List<SourceItem>> ScanAsync(
@@ -51,6 +58,12 @@ public partial class LibraryScanner
         var rootList = roots.ToList();
         _logger.LogInformation("Starting scan of {Count} source root(s)", rootList.Count);
         var sw = Stopwatch.StartNew();
+
+        // Resolve once per scan: the registry-ordered, configured providers
+        // are shared by every concurrent lookup in this scan.
+        var providers = await _providerResolver.ResolveAsync(ct);
+        _logger.LogInformation("Metadata lookup order: {Providers}",
+            string.Join(" -> ", providers.Select(p => p.GetType().Name)));
 
         var items = new List<SourceItem>();
         foreach (var root in rootList)
@@ -69,16 +82,59 @@ public partial class LibraryScanner
             }
 
             items.AddRange(root.MediaType == MediaKind.Movie
-                ? await ScanMoviesAsync(root, rootDir, onProgress, waitIfPaused, ct)
-                : await ScanShowsAsync(root, rootDir, root.MediaType, onProgress, waitIfPaused, ct));
+                ? await ScanMoviesAsync(root, rootDir, providers, onProgress, waitIfPaused, ct)
+                : await ScanShowsAsync(root, rootDir, root.MediaType, providers, onProgress, waitIfPaused, ct));
         }
 
         _logger.LogInformation("Scan finished in {Elapsed}: {Count} total items", sw.Elapsed, items.Count);
         return items;
     }
 
+    // Title candidates come from providers in registry order. First non-null
+    // match wins; a failed provider does not block later providers. With a
+    // single configured provider this is the previous lookup behaviour.
+    private async Task<MovieMetadata?> SearchMovieWithProvidersAsync(
+        IReadOnlyList<IMetadataProvider> providers, string title, int? year, string folder, CancellationToken ct)
+    {
+        foreach (var provider in providers)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var match = await provider.SearchMovieAsync(title, year, ct);
+                if (match is not null) return match;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Metadata lookup failed for '{Folder}' via {Provider}", folder, provider.GetType().Name);
+            }
+        }
+        return null;
+    }
+
+    private async Task<ShowMetadata?> SearchShowWithProvidersAsync(
+        IReadOnlyList<IMetadataProvider> providers, string showTitle, string folder, CancellationToken ct)
+    {
+        foreach (var provider in providers)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var match = await provider.SearchShowAsync(showTitle, ct);
+                if (match is not null) return match;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Metadata lookup failed for show '{Folder}' via {Provider}", folder, provider.GetType().Name);
+            }
+        }
+        return null;
+    }
+
     private async Task<List<SourceItem>> ScanMoviesAsync(
-        SourceRoot root, DirectoryInfo rootDir,
+        SourceRoot root, DirectoryInfo rootDir, IReadOnlyList<IMetadataProvider> providers,
         Func<ScanProgressEvent, Task>? onProgress, Func<CancellationToken, Task>? waitIfPaused, CancellationToken ct)
     {
         var movieDirs = rootDir.GetDirectories();
@@ -108,17 +164,8 @@ public partial class LibraryScanner
 
                 MovieMetadata? meta = null;
                 var status = "Found";
-                try
-                {
-                    meta = await _metadata.SearchMovieAsync(title, year, ct);
-                    if (meta is null) status = "PartialMatch";
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    status = "PartialMatch";
-                    _logger.LogWarning(ex, "Metadata lookup failed for '{Folder}', using folder name only", movieDir.Name);
-                }
+                meta = await SearchMovieWithProvidersAsync(providers, title, year, movieDir.Name, ct);
+                if (meta is null) status = "PartialMatch";
 
                 var done = Interlocked.Increment(ref completed);
                 if (done % LogEveryN == 0 || done == movieDirs.Length)
@@ -176,7 +223,7 @@ public partial class LibraryScanner
     }
 
     private async Task<List<SourceItem>> ScanShowsAsync(
-        SourceRoot root, DirectoryInfo rootDir, MediaKind mediaKind,
+        SourceRoot root, DirectoryInfo rootDir, MediaKind mediaKind, IReadOnlyList<IMetadataProvider> providers,
         Func<ScanProgressEvent, Task>? onProgress, Func<CancellationToken, Task>? waitIfPaused, CancellationToken ct)
     {
         var showDirs = new List<DirectoryInfo>();
@@ -196,16 +243,7 @@ public partial class LibraryScanner
                 ct.ThrowIfCancellationRequested();
 
                 var (showTitle, _) = ParseTitleYear(showDir.Name);
-                ShowMetadata? showMeta = null;
-                try
-                {
-                    showMeta = await _metadata.SearchShowAsync(showTitle, ct);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Metadata lookup failed for show '{Folder}', using folder name only", showDir.Name);
-                }
+                var showMeta = await SearchShowWithProvidersAsync(providers, showTitle, showDir.Name, ct);
 
                 var episodeItems = new List<SourceItem>();
                 foreach (var seasonDir in showDir.GetDirectories())

@@ -108,6 +108,44 @@ section "3) Check /api/me -- should show Admin role"
 curl -s -b "$COOKIES" "$BASE/api/me" | tee /dev/stderr
 echo
 
+section "3b) Metadata provider settings: admin GET, save, reload"
+GET_JSON=$(curl -s -b "$COOKIES" "$BASE/api/settings/metadata-providers")
+echo "$GET_JSON"
+echo "$GET_JSON" | grep -q '"providers"' || { echo "  -> FAIL: provider settings GET missing providers"; exit 1; }
+PUT_JSON=$(curl -s -b "$COOKIES" -X PUT "$BASE/api/settings/metadata-providers/order" \
+  -H "Content-Type: application/json" \
+  -d '{"order":["tvdb","tmdb"]}')
+echo "$PUT_JSON"
+RELOADED_JSON=$(curl -s -b "$COOKIES" "$BASE/api/settings/metadata-providers")
+echo "$RELOADED_JSON"
+ORDER_MATCH=$(echo "$RELOADED_JSON" | python3 -c "import sys, json; print('yes' if json.load(sys.stdin)['order'] == ['tvdb', 'tmdb'] else 'no')")
+if [ "$ORDER_MATCH" = "yes" ]; then
+  echo "  -> PASS: saved order persists through GET after PUT"
+else
+  echo "  -> FAIL: saved order did not persist"
+  exit 1
+fi
+
+section "3c) Metadata provider order: invalid values return 400"
+while IFS='|' read -r label body; do
+  [ -z "$label" ] && continue
+  code=$(curl -s -o /dev/null -w "%{http_code}" -b "$COOKIES" -X PUT "$BASE/api/settings/metadata-providers/order" \
+    -H "Content-Type: application/json" \
+    -d "$body")
+  echo "  $label -> HTTP $code"
+  if [ "$code" != "400" ]; then
+    echo "  -> FAIL: expected 400 for $label"
+    exit 1
+  fi
+done <<'INVALID_ORDERS'
+duplicate|{"order":["tmdb","tmdb"]}
+unknown|{"order":["tmdb","unknown"]}
+empty|{"order":["tmdb",""]}
+control-character|{"order":["tmdb","tv\ndb"]}
+missing|{"order":["tmdb"]}
+wrong-arity|{"order":["tmdb","tvdb","tmdb"]}
+INVALID_ORDERS
+
 section "4) Create a virtual library (Admin-only endpoint)"
 LIBRARY_JSON=$(curl -s -b "$COOKIES" -X POST "$BASE/api/virtual-libraries" \
   -H "Content-Type: application/json" \
@@ -131,12 +169,26 @@ echo
 
 section "6) Sanity check: non-admin cannot create a library (expect 403)"
 WIFE_COOKIES=$(mktemp)
+EXTRA_TEMPS="$EXTRA_TEMPS $WIFE_COOKIES"
 curl -s -c "$WIFE_COOKIES" -X POST "$BASE/api/auth/login" \
   -H "Content-Type: application/json" \
   -d '{"email":"wife@example.com","password":"Passw0rd!123"}' > /dev/null
 curl -s -o /dev/null -w "HTTP status: %{http_code}\n" -b "$WIFE_COOKIES" -X POST "$BASE/api/virtual-libraries" \
   -H "Content-Type: application/json" \
   -d '{"name":"Should Fail","mediaType":"Movie","outputPath":"/tmp/nope"}'
+
+section "6b) Metadata provider settings: non-admin gets 403 on GET and PUT"
+GET_CODE=$(curl -s -o /dev/null -w "%{http_code}" -b "$WIFE_COOKIES" "$BASE/api/settings/metadata-providers")
+PUT_CODE=$(curl -s -o /dev/null -w "%{http_code}" -b "$WIFE_COOKIES" -X PUT "$BASE/api/settings/metadata-providers/order" \
+  -H "Content-Type: application/json" \
+  -d '{"order":["tmdb","tvdb"]}')
+echo "  GET -> HTTP $GET_CODE"
+echo "  PUT -> HTTP $PUT_CODE"
+if [ "$GET_CODE" != "403" ] || [ "$PUT_CODE" != "403" ]; then
+  echo "  -> FAIL: expected 403 for both metadata provider settings endpoints"
+  exit 1
+fi
+echo "  -> PASS: metadata provider settings are Admin-only"
 rm -f "$WIFE_COOKIES"
 
 echo

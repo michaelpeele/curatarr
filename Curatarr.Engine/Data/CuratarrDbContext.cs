@@ -32,6 +32,7 @@ public class CuratarrDbContext(DbContextOptions<CuratarrDbContext> options)
     public DbSet<TmdbRawDetails> TmdbRawDetails => Set<TmdbRawDetails>();
     public DbSet<LibrarySchedule> LibrarySchedules => Set<LibrarySchedule>();
     public DbSet<PlexSettings> PlexSettings => Set<PlexSettings>();
+    public DbSet<MetadataProviderSettings> MetadataProviderSettings => Set<MetadataProviderSettings>();
     public DbSet<LibraryRule> LibraryRules => Set<LibraryRule>();
     public DbSet<LibraryRuleRun> LibraryRuleRuns => Set<LibraryRuleRun>();
     public DbSet<ActivityEvent> ActivityEvents => Set<ActivityEvent>();

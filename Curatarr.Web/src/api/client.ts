@@ -149,6 +149,19 @@ export interface ApplyMatchRequest {
   overview?: string | null;
 }
 
+/** One known metadata provider and whether its credentials are configured. */
+export interface MetadataProviderInfo {
+  id: string;
+  displayName: string;
+  configured: boolean;
+}
+
+/** Saved provider priority order plus the full known-provider list. */
+export interface MetadataProviderOrder {
+  providers: MetadataProviderInfo[];
+  order: string[];
+}
+
 function addQueryParam(qs: URLSearchParams, key: string, value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return;
   qs.append(key, String(value));
@@ -483,6 +496,15 @@ export const api = {
     request<{ affected: number }>("/api/metadata/match", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  // Admin-only metadata provider priority (single engine registry).
+  getMetadataProviderOrder: () =>
+    request<MetadataProviderOrder>("/api/settings/metadata-providers"),
+  saveMetadataProviderOrder: (order: string[]) =>
+    request<MetadataProviderOrder>("/api/settings/metadata-providers/order", {
+      method: "PUT",
+      body: JSON.stringify({ order }),
     }),
 
   // Paged library grid (VITE_LIBRARY_PAGING). Uses the same request helper so

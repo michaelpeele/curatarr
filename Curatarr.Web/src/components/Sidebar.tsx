@@ -13,7 +13,8 @@ export type ViewKey =
   | "settings-server"
   | "settings-plex"
   | "settings-activity"
-  | "settings-logs";
+  | "settings-logs"
+  | "settings-metadata-providers";
 
 interface NavItem {
   key: ViewKey;
@@ -39,6 +40,7 @@ const SETTINGS_CHILDREN: NavItem[] = [
   { key: "settings-plex", label: "Plex", icon: "▶️", adminOnly: true },
   { key: "settings-activity", label: "Activity", icon: "📊", adminOnly: true },
   { key: "settings-logs", label: "Logs", icon: "📋", adminOnly: true },
+  { key: "settings-metadata-providers", label: "Metadata Providers", icon: "🧩", adminOnly: true },
 ];
 
 export function Sidebar({

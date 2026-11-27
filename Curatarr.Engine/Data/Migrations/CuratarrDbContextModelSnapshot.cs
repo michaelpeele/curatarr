@@ -278,6 +278,24 @@ namespace Curatarr.Engine.Data.Migrations
                     b.ToTable("LibrarySchedules");
                 });
 
+            modelBuilder.Entity("Curatarr.Engine.Data.MetadataProviderSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderOrderJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("MetadataProviderSettings");
+                });
+
             modelBuilder.Entity("Curatarr.Engine.Data.PathMapping", b =>
                 {
                     b.Property<string>("Id")
@@ -394,11 +412,11 @@ namespace Curatarr.Engine.Data.Migrations
                     b.Property<string>("Rating")
                         .HasColumnType("TEXT");
 
-                    b.Property<DateTime?>("ReleaseDate")
-                        .HasColumnType("TEXT");
-
                     b.Property<string>("RelativePath")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReleaseDate")
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("SeasonNumber")

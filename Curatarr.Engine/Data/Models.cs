@@ -411,6 +411,18 @@ public class PlexSettings
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>
+/// Single-row configuration for metadata provider priority. ProviderOrderJson
+/// holds the full known-provider list in admin-saved order; the registry owns
+/// validation and defaults, so this row never interprets ids itself.
+/// </summary>
+public class MetadataProviderSettings
+{
+    [Key] public Guid Id { get; set; } = Guid.NewGuid();
+    public string ProviderOrderJson { get; set; } = MetadataProviderRegistry.SerializeOrder(MetadataProviderRegistry.DefaultOrder);
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public class ReconcileReport
 {
     public List<string> Created { get; } = new();

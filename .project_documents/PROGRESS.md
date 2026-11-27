@@ -9,6 +9,99 @@
 - Pre-run `git status --short` showed only `plan.md` modified: the pre-existing link-anchor tweak to the baseline task line, carried in this commit. No other dirt.
 - Test-only validation. No sandbox build, promotion, or prod action required. No source, test, or configuration edits.
 
+## Provider registry and priority settings — implementation verification 2026-11-27
+
+### Code and build
+
+- One `MetadataProviderRegistry` in `Curatarr.Engine` owns the known ids (`tmdb`, `tvdb`), the
+  default order (TMDB then TVDB), validation, and ordered resolution. Settings API, scan, search,
+  and Match read through the registry; no other code hardcodes the provider list.
+- `MetadataProviderSettings` stores the order as JSON in a single-row EF entity. Migration
+  `20261127052902_AddMetadataProviderSettings` creates `MetadataProviderSettings`
+  (`Id` TEXT PK, `ProviderOrderJson` TEXT, `UpdatedAt` TEXT).
+- `/api/settings/metadata-providers` (GET) and `/api/settings/metadata-providers/order` (PUT) are
+  Admin-only. PUT rejects anything other than an exact permutation of known ids.
+- `/api/metadata/search` now deduplicates candidates from configured providers in saved order.
+  Scan resolves providers once per run and uses the same ordered resolver. Detail and catalog
+  fetches remain on the stored TMDB id and were not changed.
+- Web adds Settings -> Metadata Providers with dynamic provider rows, `Configured` /
+  `Needs credentials` badges, up/down reorder, Save, and success/error feedback.
+- Deviation from the draft wording: unconfigured TVDB has no separate enable control; reorder and
+  Save stay active so an unconfigured provider can be moved in the saved order. This follows the
+  explicit acceptance check that TVDB be moved above TMDB before saving. Reordering never marks a
+  provider configured. No TVDB provider class exists yet, so TVDB remains `Needs credentials` and
+  is skipped during lookup. Real TVDB candidate resolution is not verified.
+
+### Commands and results
+
+- Baseline xUnit (before changes): exact required SDK command, `Passed! - Failed: 0, Passed: 143,
+  Skipped: 0, Total: 143`, exit `0`.
+- Final xUnit: `set -o pipefail; docker run --rm -v "$PWD":/src -w /src
+  mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo 2>&1 |
+  tee /tmp/opencode/metadata-provider-xunit.log` -> `Passed! - Failed: 0, Passed: 154, Skipped: 0,
+  Total: 154, Duration: 3 s - Curatarr.Tests.dll (net10.0)`, exit `0`. Eleven new registry/resolver
+  tests; no existing tests replaced.
+- `docker pull docker/dockerfile:1` fixed a transient anonymous-token TLS failure from Docker Hub.
+- `docker compose build api web` PASSED. Web build ran `tsc -b && vite build` with no TS errors.
+  Emitted `dist/assets/index-nWwpYLi1.js` (398.83 kB, gzip 110.72 kB) and
+  `dist/assets/index-fENfh4zq.css` (2.53 kB, gzip 1.00 kB). API manifest
+  `sha256:5803c987ea5fcf716e2842966d95dc7ab6216f050610e20e783d72f89ee6f1d2`; web manifest
+  `sha256:710ed59c5e56ccd99f41572792149015ac01b2de4e0f95138cf15c2a012d7a72`.
+  Log: `/tmp/opencode/metadata-provider-build.log`.
+- Sandbox was reset with `docker compose -f docker-compose.sandbox.yml down -v &&
+  docker compose -f docker-compose.sandbox.yml up -d` (sandbox-only; volume
+  `curatarr-sandbox-data` removed/recreated). `curl -fsS http://localhost:5001/api/bootstrapped`
+  returned `{"isBootstrapped":false}` before the fresh run and `{"isBootstrapped":true}` after.
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` PASSED on the fresh sandbox.
+  Log: `/tmp/opencode/metadata-provider-wizard-only-fresh.log`.
+- `BASE=http://localhost:5001 ./test-api.sh` PASSED all sections in the sandbox.
+  Log: `/tmp/opencode/metadata-provider-test-api-full-fresh.log`.
+- `curl -fsS http://localhost:5174/assets/index-nWwpYLi1.js | sha256sum` ->
+  `9cb640897dafe121efff8bcf3a2d04dea437a710027fac06056a44b2199cc351`.
+- `docker compose ps --format '{{.Name}} {{.Status}}'` still showed `curatarr-api Up 16 hours
+  (healthy)`, `curatarr-web Up 16 hours`, `ts-curatarr Up 16 hours`. No production build,
+  promotion, seeding, or full test run was performed.
+
+### HTTP evidence
+
+- Fresh default GET returned
+  `{"providers":[{"id":"tmdb","displayName":"TMDB","configured":true},{"id":"tvdb","displayName":"TVDB","configured":false}],"order":["tmdb","tvdb"]}`.
+- PUT `{"order":["tvdb","tmdb"]}` returned the same snapshot shape with `order:["tvdb","tmdb"]`
+  and providers in that order; a second GET matched the saved order.
+- Invalid PUT bodies (duplicate, unknown, empty, control-character, missing id, wrong arity) each
+  returned HTTP `400`. A Viewer account got HTTP `403` on both GET and PUT. Curator was not
+  separately exercised; the role policy is identical for all non-Admin principals and Viewer 403
+  was verified in the browser and HTTP suite.
+- Sandbox has a TMDB key, so TMDB shows `Configured`. TVDB has no provider credentials and shows
+  `Needs credentials`.
+
+### Browser evidence (Playwright on sandbox `:5174`)
+
+- Admin session: Settings -> Metadata Providers rendered with `Configured` for TMDB and
+  `Needs credentials` for TVDB. The draft plan's paired-browser relay was disconnected
+  (`paired-offline`), so standalone Playwright tools drove the real sandbox UI.
+- Explicit reorder: clicked `Move TVDB later`, Save produced `Provider order saved.`; network list
+  showed `GET /api/settings/metadata-providers => 200` and
+  `PUT /api/settings/metadata-providers/order => 200`. Clicked `Move TVDB earlier` and Save; another
+  PUT returned `200`.
+- Refresh: reopened Settings -> Metadata Providers and saw `1. TVDB / Needs credentials`,
+  `2. TMDB / Configured`, Save disabled. GET request returned `200`.
+- Container restart: after `docker compose -f docker-compose.sandbox.yml restart api`, reload and
+  reopen still showed TVDB first and TMDB second; GET returned `200`.
+- Scan log after restart showed `Curatarr.Engine.LibraryScanner: Metadata lookup order:
+  TmdbMetadataProvider` while the saved order put unconfigured TVDB first.
+- Non-admin session: sidebar showed only Library, Calendar, Account, Rules; no Settings entry and
+  no Metadata Providers page. Browser fetch of GET returned `403`; PUT `{"order":["tvdb","tmdb"]}`
+  returned `403`.
+- Search and Match modal: sandbox-only media was created inside `curatarr-sandbox-api` at
+  `/app/data/match-test-media/...` and a source root was added through the sandbox UI. Rescan
+  reported `Found: 2`, `New: 1`, `Updated: 1`. In `Unmatched Movies`, an unmatched probe card
+  exposed the `Match` button. Searching `Inception` / `2010` returned candidates
+  (`Inception`, `Inception: The Cobol Job`, `Inception: Music from the Motion Picture`) with Apply
+  buttons. Network requests showed
+  `GET /api/metadata/search?query=...&mediaType=Movie => 200` for both the modal prefill and the
+  typed search. Sandbox-only media changes were not applied to prod.
+
 ## Test baseline — restored 2026-11-26
 
 - `GridFilters.SortTitle` is case-preserving: it drops a leading `The`/`A`/`An` and returns the
