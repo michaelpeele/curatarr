@@ -1,5 +1,68 @@
 # Curatarr — Progress
 
+## Sprint grid frontend validation — 2026-11-27
+
+Per-sprint test round for sprint:grid (multiselect bulk bar pin, Rules page Sync control, bug report
+button + intake). Documentation-and-marker round: no product code changed.
+
+### Commands and results
+
+- xUnit via the SDK container (exact TESTING.md command, `set -o pipefail`, log
+  `/tmp/grid-validation-xunit.log`): `Passed! - Failed: 0, Passed: 228, Skipped: 0, Total: 228`,
+  exit `0`. Better than the documented 141/143 baseline: the baseline task restored green (143/143)
+  on 2026-11-26, sprint:matching raised it to 175, and this sprint added 53 tests
+  (`BugReportValidationTests.cs`, `ReconcileTests.cs`, `TitleNormalizerTests.cs`). Zero failures, so
+  no new findings and no follow-up defects.
+- `docker compose build web` PASSED (tsc + Vite, no TS errors): `dist/assets/index-C71ayPPX.js`
+  409.45 kB (gzip 114.13 kB), `index-fENfh4zq.css` 2.53 kB, plus the lazy
+  `html2canvas.esm-CBrSDip1.js` chunk (201.42 kB). `docker compose run --rm --no-deps web nginx -t`
+  PASSED.
+- `./scripts/promote.sh --sandbox-only` PASSED (recreated sandbox `:5001`/`:5174` from the new
+  images, smoke OK, `WIZARD_ONLY=1 ./test-api.sh` section 0 passed). First attempt with
+  `ADMIN_EMAIL=michael@example.com` failed login (HTTP 401): that note in the TVDB section above is
+  stale for the current sandbox DB — the default `michael.peele@gmail.com` / `Passw0rd!123` works.
+  Re-ran with defaults: PASSED.
+- Cache-bust check `curl -fsS "http://localhost:5174/?v=$(date +%s)"` served
+  `assets/index-C71ayPPX.js` and `assets/index-fENfh4zq.css` — matches the step-2 build hash.
+- Prod untouched: no `--prod-only` run, no prod action of any kind.
+
+### Browser evidence (Playwright + system Chromium, sandbox `:5174`)
+
+- **Grid (Bug #6):** logged in as `michael.peele@gmail.com`, Library view, Multiselect → Select all
+  (`60 selected`), then scrolled `#app-content` ~5300 px. Infinite scroll extended the DOM to 120
+  cards; the selection correctly stays at the 60 entries visible when Select all was clicked
+  (snapshot semantics unchanged). The bulk bar stayed pinned: computed `position: sticky`,
+  `z-index: 11`, opaque `var(--surface-card)` background, top = 129 px exactly at the sticky
+  toolbar's bottom edge (no overlap), fully inside the 900 px viewport. Mobile 390×844: bar present
+  (top 213 px, bottom 431 px), no overlap with the fixed BottomBar, inside the viewport.
+  Screenshots: `/tmp/grid-bulkbar-desktop.png`, `/tmp/grid-bulkbar-mobile.png`.
+- **Rules page:** the Sync button renders next to the Library dropdown (same row; row text
+  `…Peele's Kids Movies (Movie)… Sync`). Clicking it issued `POST /api/reconcile` → 200, the button
+  returned from `Syncing...` to `Sync`, and the success toast `Library updated: …` appeared. The
+  reconcile ran against the sandbox only.
+- **Bug report:** the header button (`aria-label`/`title` = `Report a bug`) opened the dialog with
+  heading `Report a bug`, a Page select defaulting to the current page (`Library`) listing exactly
+  the 13 friendly labels, a Details textarea, and Send report/Cancel. Submitted with marker
+  `grid-validation-1795801049947` → `POST /api/bug-reports` 200, panel closed on success. Intake
+  verified inside `curatarr-sandbox-api`:
+  `/app/data/bug-reports/20261127-173835-bbf6ac8b7e8a4d2498d93d865f176932.json` records page
+  `Library`, `submittedBy: michael.peele@gmail.com`, the marker details, and a stored screenshot
+  JPEG (html2canvas succeeded; captureNote null).
+- **Console:** no application errors — no `pageerror`, no failed app API calls. Only the known
+  benign pre-login `/api/me` 401 and html2canvas cross-origin image messages (TMDB poster CORS)
+  during the bug-report capture, which still produced a stored JPEG.
+- **Not checked:** there is no frontend test runner or E2E suite in this repo; UI verification is
+  the Vite build, the bundle-hash check, and this manual browser pass only. No visual-regression
+  assessment, no Firefox/WebKit pass, and prod was not touched.
+
+Note: an initial img-count assertion failed because offscreen cards render as `LazyCard` skeletons
+until scrolled near (pre-existing deferred mounting) — a check artifact, not a defect; the
+corrected count (60 cards / `60 selected` at selection time) passes.
+
+### Follow-ups
+
+- None. No defects found; nothing to fix in a later task.
+
 ## TVDB fallback metadata matcher — implementation verification 2026-11-27
 
 ### Code and build

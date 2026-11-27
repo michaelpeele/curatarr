@@ -62,19 +62,13 @@ Then cache-bust the sandbox and confirm the served hash:
 curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o 'assets/index-[^"]*'
 ```
 
-## Current baseline (2026-11-26)
+## Current baseline (2026-11-27)
 
-`Curatarr.Tests`: **141/143 passing**. Two red tests are stale expectations from the in-progress
-library-grid work; they are the first looparr task (`.project_documents/PLAN-looparr-baseline.md`):
-
-1. `GridFilterTests.Sort_title_drops_leading_article_for_ordering` expects
-   `GridFilters.SortTitle("The cat in the hat")` to return `Cat in the hat`; the implementation
-   returns `cat in the hat` (the remainder's case is preserved).
-2. `LibraryRuleTests.Migration_applies_cleanly_to_throwaway_sqlite` asserts the last applied
-   migration is named `AddActivityEvents`; the newest migration is `20261118130000_AddCalendarDates`.
-
-Until that task is done, treat every sprint validation failure as suspect and compare against this
-baseline rather than assuming the task broke something.
+`Curatarr.Tests`: **228/228 passing** (sprint:grid frontend validation). History: the two stale grid
+expectations of 2026-11-26 were fixed by the baseline task (143/143), sprint:matching raised the
+count to 175, and sprint:grid added 53 tests (bug-report validation, reconcile, title normalizer).
+Any failure now is new — compare against a clean run of the exact command above rather than assuming
+the task broke something.
 
 ## Rules for every task
 
