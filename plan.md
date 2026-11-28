@@ -71,7 +71,7 @@ Match wiring consumes the finished chain.
 ## Sprint: packaging — sprint:packaging
 
 - [x] Add `SpaStaticFiles.cs` and map SPA static/default/fallback routes in `Curatarr.Api/Program.cs` without shadowing `/api/*`, `/hubs/*`, health, or Swagger [sprint:packaging]
-- [ ] Add `Curatarr.Api/Dockerfile.merged` with Node build, .NET publish, `wwwroot` copy, port `5173`, and `curatarr:${CURATARR_VERSION:-latest}` tag support [sprint:packaging]
+- [x] Add `Curatarr.Api/Dockerfile.merged` with Node build, .NET publish, `wwwroot` copy, port `5173`, and `curatarr:${CURATARR_VERSION:-latest}` tag support [sprint:packaging]
 - [ ] Add static-file and fallback routing tests, including reserved-route exclusions and missing-asset `index.html` fallback [sprint:packaging]
 - [ ] Add opt-in merged dev compose with one service, port `5173`, combined `/output`, existing `app-data` volume, media mounts, and healthcheck [sprint:packaging]
 - [ ] Add opt-in merged sandbox compose on host `5174`, sandbox cookie, `Testing__InviteSink=1`, isolated combined `/output`, and `sandbox-data` volume [sprint:packaging]
