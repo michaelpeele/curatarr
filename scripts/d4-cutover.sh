@@ -15,6 +15,9 @@ TEMPLATE="$CUTOVER/Caddyfile.template"
 SNAPSHOT_DB="$CUTOVER/curatarr.db"
 SNAPSHOT_KEYS="$CUTOVER/data-protection-keys"
 SLOT_COMPOSE="$ROOT/docker-compose.slot.yml"
+SLOT_SERVICES=(api web)
+SLOT_CONTAINER_SUFFIX=api
+MERGED=0
 EDGE_COMPOSE="$ROOT/docker-compose.edge.yml"
 PUBLIC_URL="https://curatarr.tail0307d.ts.net"
 EDGE_TARGET="http://172.22.0.1:5180"
@@ -31,9 +34,17 @@ export_env() {
   export BACKUP_KEYS_DIR="$SNAPSHOT_KEYS"
 }
 
+slot_container() { printf 'curatarr-%s-%s' "$1" "$SLOT_CONTAINER_SUFFIX"; }
+
 usage() {
   cat <<'EOF'
-Usage: scripts/d4-cutover.sh <command>
+Usage: scripts/d4-cutover.sh [--merged] <command>
+
+Options:
+  --merged  Drive the merged single-service slot stack
+            (docker-compose.merged.slot.yml, service `merged`, container
+            suffix `merged`). Default is the split stack (api + web).
+  -h, --help  Show this help.
 
 Commands:
   prepare   Write production env files and directories under state/cutover.
@@ -46,8 +57,10 @@ Commands:
             https://curatarr.tail0307d.ts.net.
   verify    Verify public login, API, hubs, invite/reset routes, and output modes.
   flip      Run promote.sh --flip --confirm-cutover after verification.
+            Passes --merged through when --merged is selected.
   finish    Stop the old prod api/web services after the verified flip.
   status    Run promote.sh --status against the production slots.
+            Passes --merged through when --merged is selected.
   abort     Restore the old Tailscale target and stop slots/edge; start old api/web.
             Only use before an approved flip.
 
@@ -216,13 +229,18 @@ up() {
   restore_into_slot green
 
   OUTPUT_MOUNT_MODE=rw docker compose -f "$SLOT_COMPOSE" --env-file "$BLUE_ENV" \
-    up -d --force-recreate --no-build api web
+    up -d --force-recreate --no-build "${SLOT_SERVICES[@]}"
   OUTPUT_MOUNT_MODE=ro docker compose -f "$SLOT_COMPOSE" --env-file "$GREEN_ENV" \
-    up -d --force-recreate --no-build api web
-  wait_url http://127.0.0.1:15100/api/bootstrapped "blue API"
-  wait_url http://127.0.0.1:15173/api/bootstrapped "blue web"
-  wait_url http://127.0.0.1:15200/api/bootstrapped "green API"
-  wait_url http://127.0.0.1:15273/api/bootstrapped "green web"
+    up -d --force-recreate --no-build "${SLOT_SERVICES[@]}"
+  if [[ $MERGED -eq 1 ]]; then
+    wait_url http://127.0.0.1:15173/api/bootstrapped "blue web"
+    wait_url http://127.0.0.1:15273/api/bootstrapped "green web"
+  else
+    wait_url http://127.0.0.1:15100/api/bootstrapped "blue API"
+    wait_url http://127.0.0.1:15173/api/bootstrapped "blue web"
+    wait_url http://127.0.0.1:15200/api/bootstrapped "green API"
+    wait_url http://127.0.0.1:15273/api/bootstrapped "green web"
+  fi
   echo "Production slots up. Blue rw; green ro. Edge routing unchanged."
 }
 
@@ -283,9 +301,9 @@ verify() {
     *) echo "Invalid active slot: $active" >&2; return 1 ;;
   esac
 
-  docker exec "curatarr-$active-api" sh -c 'touch /output/.d4-cutover-write-test && rm -f /output/.d4-cutover-write-test'
-  if docker exec "curatarr-$standby-api" sh -c 'touch /output/.d4-cutover-write-test' 2>/dev/null; then
-    docker exec "curatarr-$standby-api" sh -c 'rm -f /output/.d4-cutover-write-test' || true
+  docker exec "$(slot_container "$active")" sh -c 'touch /output/.d4-cutover-write-test && rm -f /output/.d4-cutover-write-test'
+  if docker exec "$(slot_container "$standby")" sh -c 'touch /output/.d4-cutover-write-test' 2>/dev/null; then
+    docker exec "$(slot_container "$standby")" sh -c 'rm -f /output/.d4-cutover-write-test' || true
     echo "standby slot $standby output is writable; expected read-only" >&2
     return 1
   fi
@@ -296,7 +314,9 @@ verify() {
 flip() {
   prepare
   require_snapshot
-  "$ROOT/scripts/promote.sh" --flip --confirm-cutover
+  local promote_args=(--flip --confirm-cutover)
+  if [[ $MERGED -eq 1 ]]; then promote_args+=(--merged); fi
+  "$ROOT/scripts/promote.sh" "${promote_args[@]}"
   wait_url "$PUBLIC_URL/api/bootstrapped" "public URL after flip"
 }
 
@@ -309,7 +329,9 @@ finish() {
 
 status() {
   prepare
-  "$ROOT/scripts/promote.sh" --status
+  local promote_args=(--status)
+  if [[ $MERGED -eq 1 ]]; then promote_args+=(--merged); fi
+  "$ROOT/scripts/promote.sh" "${promote_args[@]}"
 }
 
 abort() {
@@ -323,6 +345,21 @@ abort() {
   docker exec ts-curatarr tailscale funnel status
   echo "Aborted: old prod stack restored."
 }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --merged) MERGED=1 ;;
+    -h|--help|help) usage; exit 0 ;;
+    *) break ;;
+  esac
+  shift
+done
+
+if [[ $MERGED -eq 1 ]]; then
+  SLOT_COMPOSE="$ROOT/docker-compose.merged.slot.yml"
+  SLOT_SERVICES=(merged)
+  SLOT_CONTAINER_SUFFIX=merged
+fi
 
 case "${1:-}" in
   prepare) prepare ;;

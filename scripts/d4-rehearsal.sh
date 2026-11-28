@@ -13,6 +13,8 @@ GREEN_ENV="$SCRATCH/green.env"
 EDGE_ENV="$SCRATCH/edge.env"
 TEMPLATE="$SCRATCH/Caddyfile.template"
 SLOT_COMPOSE="$ROOT/docker-compose.slot.yml"
+SLOT_SERVICES=(api web)
+MERGED=0
 EDGE_COMPOSE="$ROOT/docker-compose.edge.yml"
 SNAPSHOT_SOURCE_VOLUME=curatarr-sandbox-data
 PUBLIC_URL=http://localhost:51573
@@ -27,13 +29,20 @@ export_env() {
 
 usage() {
   cat <<'EOF'
-Usage: scripts/d4-rehearsal.sh <command>
+Usage: scripts/d4-rehearsal.sh [--merged] <command>
+
+Options:
+  --merged  Drive the merged single-service slot stack
+            (docker-compose.merged.slot.yml, service `merged`). Default is the
+            split stack (api + web).
+  -h, --help  Show this help.
 
 Commands:
   prepare   Write scratch env files and directories under state/rehearsal.
   snapshot  Copy the sandbox DB and data-protection-keys into state/rehearsal.
   up        Prepare, snapshot, seed both slot volumes, start blue/green and edge.
   status    Run promote.sh --status against the scratch stack.
+            Passes --merged through when --merged is selected.
   down      Stop and remove scratch slot/edge containers and volumes.
 
 Scratch inputs are isolated from production:
@@ -152,9 +161,9 @@ up() {
   restore_into_slot green
 
   OUTPUT_MOUNT_MODE=rw docker compose -f "$SLOT_COMPOSE" --env-file "$BLUE_ENV" \
-    up -d --force-recreate --no-build api web
+    up -d --force-recreate --no-build "${SLOT_SERVICES[@]}"
   OUTPUT_MOUNT_MODE=ro docker compose -f "$SLOT_COMPOSE" --env-file "$GREEN_ENV" \
-    up -d --force-recreate --no-build api web
+    up -d --force-recreate --no-build "${SLOT_SERVICES[@]}"
   docker compose -f "$EDGE_COMPOSE" --env-file "$EDGE_ENV" \
     up -d --force-recreate --no-build edge
   echo "Scratch stack up. Public URL: $PUBLIC_URL"
@@ -170,8 +179,24 @@ down() {
 
 status() {
   prepare
-  "$ROOT/scripts/promote.sh" --status
+  local promote_args=(--status)
+  if [[ $MERGED -eq 1 ]]; then promote_args+=(--merged); fi
+  "$ROOT/scripts/promote.sh" "${promote_args[@]}"
 }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --merged) MERGED=1 ;;
+    -h|--help|help) usage; exit 0 ;;
+    *) break ;;
+  esac
+  shift
+done
+
+if [[ $MERGED -eq 1 ]]; then
+  SLOT_COMPOSE="$ROOT/docker-compose.merged.slot.yml"
+  SLOT_SERVICES=(merged)
+fi
 
 case "${1:-}" in
   prepare) prepare ;;
