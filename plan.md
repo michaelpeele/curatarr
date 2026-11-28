@@ -83,32 +83,32 @@ Match wiring consumes the finished chain.
 - [x] Snapshot the live active slot at flip time and reseed the standby from it so writes made after `snapshot` survive the cutover — see [PLAN-d4-flip-snapshot.md](.project_documents/PLAN-d4-flip-snapshot.md) [sprint:packaging]
 - [x] Parameterize `/mockups` upstream in `configs/Caddyfile.template`, `scripts/edge.sh`, and `configs/edge.env.example` without changing public routes [sprint:packaging]
 - [x] Update deployment, README, technical, environment, and rollout docs with merged opt-in commands, rollback steps, and sandbox evidence in `.project_documents/PROGRESS.md` [sprint:packaging]
-- [x] (validation: Sprint) [Sprint] Validation [sprint:packaging]
+- [x] When I use the multi select tool, and select all it only selects what has been lazy loaded so I had to do about 20 pages of selects for R movies to hide. I would like select all to select all that the filter would match
 
 ## Sprint: scale and security — sprint:scale
 
+- [ ] Selecting genre in rule should allow me select one or more genre names from the list rather than requiring me to go lookup an id
+- [x] (validation: Sprint) [Sprint] Validation [sprint:packaging]
 - [ ] Parallelize scanning across source roots — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#multi-root-scanning) [sprint:scale]
 - [ ] Add API token auth for external clients — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#api-token-auth) [sprint:scale]
 - [ ] Add outbound webhooks for scan and reconcile events — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#webhooks) [sprint:scale]
 - [ ] Track watch/ignored state per library — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#watch-state) [sprint:scale]
 - [ ] Make the database provider swappable (PostgreSQL) — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#postgresql) [sprint:scale]
-- [ ] (plan) Plex/Jellyfin watch-state integration — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#plexjellyfin-integration) [sprint:scale]
-- [ ] (validation: Backend) [Backend] Validation [sprint:scale]
 
 ## Sprint: onboarding and reach — sprint:onboarding
 
+- [ ] (plan) Plex/Jellyfin watch-state integration — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#plexjellyfin-integration) [sprint:scale]
+- [ ] (validation: Backend) [Backend] Validation [sprint:scale]
 - [ ] Add branded invite and password-reset emails — see [PLAN-looparr-onboarding.md](.project_documents/PLAN-looparr-onboarding.md#email-templates) [sprint:onboarding]
 - [ ] Add library suggestions from unwatched metadata — see [PLAN-looparr-onboarding.md](.project_documents/PLAN-looparr-onboarding.md#library-suggestions) [sprint:onboarding]
 - [ ] Adopt the Splitarr compact Updates layout — see [PLAN-looparr-onboarding.md](.project_documents/PLAN-looparr-onboarding.md#updates-page) [sprint:onboarding]
-- [ ] (plan) Add i18n scaffolding and a language switch — see [PLAN-looparr-onboarding.md](.project_documents/PLAN-looparr-onboarding.md#i18n) [sprint:onboarding]
-- [ ] (validation: Sprint) [Sprint] Validation [sprint:onboarding]
 
 ## Sprint: frontend structure — sprint:refactor
 
+- [ ] (plan) Add i18n scaffolding and a language switch — see [PLAN-looparr-onboarding.md](.project_documents/PLAN-looparr-onboarding.md#i18n) [sprint:onboarding]
+- [ ] (validation: Sprint) [Sprint] Validation [sprint:onboarding]
 - [ ] (plan) Restructure the web frontend with Atomic Design — see [PLAN-looparr-refactor.md](.project_documents/PLAN-looparr-refactor.md) [sprint:refactor]
 - [x] (validation: Frontend) [Frontend] Validation [sprint:refactor]
-- [ ] When I use the multi select tool, and select all it only selects what has been lazy loaded so I had to do about 20 pages of selects for R movies to hide. I would like select all to select all that the filter would match
-- [ ] Selecting genre in rule should allow me select one or more genre names from the list rather than requiring me to go lookup an id
 
 ## Out of scope here
 

@@ -89,6 +89,22 @@ export interface LibraryFacetsParams {
   unmatched?: boolean;
 }
 
+/** One card identity in the full filtered "select all" set. */
+export interface LibrarySelectionItem {
+  /** "movie:<id>" or "show:<groupKey>" — identical to the grid card key. */
+  key: string;
+  /** Approve/unapprove target: movie id, or the show's representative episode. */
+  markId: string;
+  /** Every row a Hide/Unhide must touch (all episodes for a show, uncapped). */
+  sourceItemIds: string[];
+}
+
+/** Response of GET /api/library-entries/all-ids. total is the card count. */
+export interface LibrarySelectionIdsResponse {
+  total: number;
+  items: LibrarySelectionItem[];
+}
+
 /** One dated title on the Calendar. */
 export interface CalendarEvent {
   id: string;
@@ -179,6 +195,26 @@ export interface MetadataProviderOrder {
 function addQueryParam(qs: URLSearchParams, key: string, value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return;
   qs.append(key, String(value));
+}
+
+// Shared filter serialization for the paged grid and the "select all" ids
+// route, so genre (repeatable), q, rating, studio, network, letter, view
+// normalization, unmatched and mediaType are byte-for-byte identical.
+function appendLibraryEntriesParams(qs: URLSearchParams, params: LibraryEntriesParams) {
+  addQueryParam(qs, "libraryId", params.libraryId);
+  addQueryParam(qs, "mediaType", params.mediaType);
+  addQueryParam(qs, "q", params.q);
+  if (Array.isArray(params.genre)) {
+    for (const id of params.genre) addQueryParam(qs, "genre", id);
+  } else {
+    addQueryParam(qs, "genre", params.genre);
+  }
+  addQueryParam(qs, "rating", params.rating);
+  addQueryParam(qs, "studio", params.studio);
+  addQueryParam(qs, "network", params.network);
+  addQueryParam(qs, "letter", params.letter);
+  addQueryParam(qs, "view", params.view && params.view !== "all" ? params.view : null);
+  if (params.unmatched) addQueryParam(qs, "unmatched", "true");
 }
 
 export interface SourceItem {
@@ -540,23 +576,22 @@ export const api = {
   // 401 handling and {error} messages stay identical to the legacy endpoint.
   listLibraryEntries: (params: LibraryEntriesParams, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
-    addQueryParam(qs, "libraryId", params.libraryId);
-    addQueryParam(qs, "mediaType", params.mediaType);
-    addQueryParam(qs, "q", params.q);
-    if (Array.isArray(params.genre)) {
-      for (const id of params.genre) addQueryParam(qs, "genre", id);
-    } else {
-      addQueryParam(qs, "genre", params.genre);
-    }
-    addQueryParam(qs, "rating", params.rating);
-    addQueryParam(qs, "studio", params.studio);
-    addQueryParam(qs, "network", params.network);
-    addQueryParam(qs, "letter", params.letter);
-    addQueryParam(qs, "view", params.view && params.view !== "all" ? params.view : null);
-    if (params.unmatched) addQueryParam(qs, "unmatched", "true");
+    appendLibraryEntriesParams(qs, params);
     addQueryParam(qs, "offset", params.offset);
     addQueryParam(qs, "limit", params.limit);
     return request<LibraryEntriesPage>(`/api/library-entries?${qs.toString()}`, { signal });
+  },
+
+  // Full filtered card set for "select all" (paged mode). Same filters as
+  // listLibraryEntries minus offset/limit; returns one identity per matching
+  // card so a single Hide/Mark covers the whole filtered set.
+  listAllMatchingEntryIds: (
+    params: Omit<LibraryEntriesParams, "offset" | "limit">,
+    signal?: AbortSignal
+  ) => {
+    const qs = new URLSearchParams();
+    appendLibraryEntriesParams(qs, params);
+    return request<LibrarySelectionIdsResponse>(`/api/library-entries/all-ids?${qs.toString()}`, { signal });
   },
 
   listLibraryFacets: (params: LibraryFacetsParams = {}) => {

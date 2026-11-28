@@ -78,6 +78,30 @@ public sealed class LibraryEntriesPageDto
     public IReadOnlyDictionary<string, int> LetterOffsets { get; set; } = new Dictionary<string, int>();
 }
 
+/// <summary>
+/// One card's identity for a bulk "select all" over the whole filtered set
+/// (GET /api/library-entries/all-ids). <see cref="MarkId"/> is the approve /
+/// unapprove target (movie id, or the show's representative episode);
+/// <see cref="SourceItemIds"/> is every row a Hide/Unhide must touch (movie id,
+/// or every episode of the show group -- never the 200-capped EpisodeIds).
+/// </summary>
+public sealed class LibrarySelectionItemDto
+{
+    public string Key { get; set; } = "";
+    public string MarkId { get; set; } = "";
+    public string[] SourceItemIds { get; set; } = Array.Empty<string>();
+}
+
+/// <summary>
+/// Full filtered card set for "select all". <see cref="Total"/> is the card
+/// count (LibraryEntriesPageDto.Total), not the number of source-item ids.
+/// </summary>
+public sealed class LibrarySelectionIdsDto
+{
+    public int Total { get; set; }
+    public IReadOnlyList<LibrarySelectionItemDto> Items { get; set; } = Array.Empty<LibrarySelectionItemDto>();
+}
+
 public sealed class LibraryFacetsDto
 {
     public IReadOnlyList<string> Ratings { get; set; } = Array.Empty<string>();

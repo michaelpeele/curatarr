@@ -1046,6 +1046,11 @@ function renderEntryKey(entry: RenderEntry): string {
   return entry.kind === "movie" ? `movie:${entry.item.id}` : `show:${entry.group.key}`;
 }
 
+/** Distinct, order-preserving, drops null/empty ids. */
+function distinct(values: (string | null | undefined)[]): string[] {
+  return Array.from(new Set(values.filter((v): v is string => !!v)));
+}
+
 /** Initial-load overlay: cover the card area without rendering blank cards. */
 function InitialLoadingPlaceholder() {
   return (
@@ -1381,6 +1386,19 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const scanReloadRef = useRef(0);
   const reloadRef = useRef<() => void>(() => {});
 
+  // ---- "Select all" over the whole filtered set (paged mode) ------------
+  // selectedKeys holds every matching card key (not just loaded pages). The
+  // mapping from key -> { markId, sourceItemIds } lets Apply reach cards that
+  // have not been lazy-loaded yet. selectionFilterKeyRef records which filter
+  // the current selection belongs to so a repeated result-set effect run does
+  // not silently clear a selection mid-fetch.
+  const [selectAllBusy, setSelectAllBusy] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<string | null>(null);
+  const fullSelectionRef = useRef<{ filterKey: string; map: Map<string, { markId: string; sourceItemIds: string[] }> } | null>(null);
+  const selectionFilterKeyRef = useRef<string | null>(null);
+  const selectAllAbortRef = useRef<AbortController | null>(null);
+  const selectAllSeqRef = useRef(0);
+
   const effectiveSearchQuery = debouncedQuery;
 
   const clearSearch = useCallback(() => {
@@ -1394,7 +1412,10 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   }, [searchQuery]);
 
   useEffect(() => {
-    return () => pageAbortRef.current?.abort();
+    return () => {
+      pageAbortRef.current?.abort();
+      selectAllAbortRef.current?.abort();
+    };
   }, []);
 
   // The bulk bar sticks below the filter toolbar. Measure the toolbar box so
@@ -1422,8 +1443,28 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     };
   }, [filterToolbarElement]);
 
+  // Abort any in-flight "select all", drop the expanded key mapping and reset
+  // the per-filter selection marker. Called on multiselect exit, filter change,
+  // Clear and unmount so a stale fetch can never repopulate a stale selection.
+  function resetSelectionState() {
+    selectAllSeqRef.current += 1;
+    selectAllAbortRef.current?.abort();
+    selectAllAbortRef.current = null;
+    setSelectAllBusy(false);
+    setBulkProgress(null);
+    setSelectedKeys(new Set());
+    setMarkAction("none");
+    setHideAction("none");
+    selectionFilterKeyRef.current = null;
+    fullSelectionRef.current = null;
+  }
+
   function setMultiselect(next: boolean) {
     setSelectionMode(next);
+    if (!next) {
+      resetSelectionState();
+      return;
+    }
     setSelectedKeys(new Set());
     setMarkAction("none");
     setHideAction("none");
@@ -1475,8 +1516,9 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       });
       setError(null);
     } catch (e) {
-      if ((e as Error).name === "AbortError") return;
-      if (seq === requestSeqRef.current) setError((e as Error).message);
+      if ((e as Error).name !== "AbortError" && seq === requestSeqRef.current) {
+        setError((e as Error).message);
+      }
     } finally {
       if (seq !== requestSeqRef.current) return;
       appendInFlightRef.current = false;
@@ -1540,9 +1582,21 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     setSuppressInitialPlaceholder(searchOnly);
     setLoading(true);
     setError(null);
-    setSelectedKeys(new Set());
-    setMarkAction("none");
-    setHideAction("none");
+    // Only clear the selection when the filter the selection belongs to has
+    // actually changed. A repeated effect run with the same filterKey (e.g. a
+    // loadFacets identity change) must not wipe a "select all" mid-fetch.
+    if (selectionFilterKeyRef.current !== filterKey) {
+      selectAllSeqRef.current += 1;
+      selectAllAbortRef.current?.abort();
+      selectAllAbortRef.current = null;
+      setSelectAllBusy(false);
+      setBulkProgress(null);
+      setSelectedKeys(new Set());
+      setMarkAction("none");
+      setHideAction("none");
+      selectionFilterKeyRef.current = null;
+      fullSelectionRef.current = null;
+    }
     if (!searchOnly) {
       setPagedEntries([]);
       setPagedTotal(0);
@@ -2429,17 +2483,81 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const displayGroups = !PAGING_ENABLED && anyFilterActive ? filteredGroups : groups;
   const visibleEntries = [...displayGroups.values()].flat();
 
+  // "Select all" over the whole filtered set (paged mode). One request returns
+  // every matching card key plus its mark/hide targets, so a single Hide/Mark
+  // reaches cards that were never lazy-loaded. Legacy mode keeps the
+  // visible-entries behaviour.
+  async function selectAll() {
+    if (!PAGING_ENABLED) {
+      setSelectedKeys(new Set(visibleEntries.map(renderEntryKey)));
+      return;
+    }
+    selectAllAbortRef.current?.abort();
+    const controller = new AbortController();
+    selectAllAbortRef.current = controller;
+    const seq = ++selectAllSeqRef.current;
+    const key = filterKey;
+    setSelectAllBusy(true);
+    setBulkProgress(null);
+    try {
+      const res = await api.listAllMatchingEntryIds(pageParams(0), controller.signal);
+      if (seq !== selectAllSeqRef.current || controller.signal.aborted) return;
+      const map = new Map<string, { markId: string; sourceItemIds: string[] }>();
+      const keys: string[] = [];
+      for (const item of res.items) {
+        map.set(item.key, { markId: item.markId, sourceItemIds: item.sourceItemIds });
+        keys.push(item.key);
+      }
+      fullSelectionRef.current = { filterKey: key, map };
+      selectionFilterKeyRef.current = key;
+      setSelectedKeys(new Set(keys));
+      setMarkAction("none");
+      setHideAction("none");
+    } catch (e) {
+      if ((e as Error).name !== "AbortError" && seq === selectAllSeqRef.current) {
+        showToast((e as Error).message, "error");
+      }
+    } finally {
+      if (seq === selectAllSeqRef.current) setSelectAllBusy(false);
+    }
+  }
+
+  function clearSelection() {
+    resetSelectionState();
+  }
+
   async function applyBulk() {
     if (!libraryId) return;
-    const selected = entries.filter((entry) => selectedKeys.has(renderEntryKey(entry)));
-    if (selected.length === 0 || (markAction === "none" && hideAction === "none")) return;
+    if (selectedKeys.size === 0 || (markAction === "none" && hideAction === "none")) return;
 
-    const markTargets = Array.from(new Set(selected
-      .map((entry) => (entry.kind === "movie" ? entry.item.id : entry.group.representativeId))
-      .filter((id): id is string => !!id)));
-    const hideIds = Array.from(new Set(selected.flatMap((entry) =>
-      entry.kind === "movie" ? [entry.item.id] : entry.group.episodeIds
-    ).filter((id): id is string => !!id)));
+    // Prefer the full filtered mapping when it belongs to the current filter;
+    // otherwise fall back to the loaded cards (legacy or partial selection).
+    const full = fullSelectionRef.current;
+    const useFull = PAGING_ENABLED && full !== null && full.filterKey === filterKey;
+
+    let markTargets: string[];
+    let hideIds: string[];
+    let selectedCount: number;
+    if (useFull && full) {
+      const items: { markId: string; sourceItemIds: string[] }[] = [];
+      for (const key of selectedKeys) {
+        const item = full.map.get(key);
+        if (item) items.push(item);
+      }
+      selectedCount = selectedKeys.size;
+      markTargets = distinct(items.map((i) => i.markId));
+      hideIds = distinct(items.flatMap((i) => i.sourceItemIds));
+    } else {
+      const selected = entries.filter((entry) => selectedKeys.has(renderEntryKey(entry)));
+      if (selected.length === 0) return;
+      selectedCount = selected.length;
+      markTargets = distinct(selected.map((entry) =>
+        entry.kind === "movie" ? entry.item.id : entry.group.representativeId
+      ));
+      hideIds = distinct(selected.flatMap((entry) =>
+        entry.kind === "movie" ? [entry.item.id] : entry.group.episodeIds
+      ));
+    }
 
     if (
       (markAction === "mark" && hideAction === "hide") ||
@@ -2448,26 +2566,36 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
       const markLabel = markAction === "mark" ? "Mark for library" : "Unmark from library";
       const hideLabel = hideAction === "hide" ? "Hide from library" : "Unhide from library";
       const ok = window.confirm(
-        `${markLabel} and ${hideLabel} for ${selected.length} selected ${selected.length === 1 ? "title" : "titles"}?\n\n` +
+        `${markLabel} and ${hideLabel} for ${selectedCount} selected ${selectedCount === 1 ? "title" : "titles"}?\n\n` +
         "The library change still needs a Sync to take effect on disk and in Plex. Continue?"
       );
       if (!ok) return;
     }
 
     setBulkBusy(true);
+    setBulkProgress(null);
     let markSucceeded = 0;
     let markFailed = 0;
     try {
       if (markAction !== "none") {
-        const results = await Promise.allSettled(markTargets.map((id) =>
-          markAction === "mark" ? api.approve(libraryId, id) : api.unapprove(libraryId, id)
-        ));
-        markSucceeded = results.filter((r) => r.status === "fulfilled").length;
-        markFailed = results.length - markSucceeded;
+        // Bounded chunks keep a huge selection from firing thousands of
+        // simultaneous requests, with progress text so the UI stays responsive.
+        const CHUNK = 50;
+        for (let i = 0; i < markTargets.length; i += CHUNK) {
+          const chunk = markTargets.slice(i, i + CHUNK);
+          setBulkProgress(`Marking ${Math.min(i + chunk.length, markTargets.length)}/${markTargets.length}…`);
+          const results = await Promise.allSettled(chunk.map((id) =>
+            markAction === "mark" ? api.approve(libraryId, id) : api.unapprove(libraryId, id)
+          ));
+          const fulfilled = results.filter((r) => r.status === "fulfilled").length;
+          markSucceeded += fulfilled;
+          markFailed += results.length - fulfilled;
+        }
       }
 
       let hideResult: { hidden?: number; removed?: number } | null = null;
       if (hideAction !== "none") {
+        setBulkProgress(hideAction === "hide" ? "Hiding…" : "Unhiding…");
         hideResult = hideAction === "hide"
           ? await api.hideItems(libraryId, hideIds)
           : await api.unhideItems(libraryId, hideIds);
@@ -2497,17 +2625,20 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
         );
       }
       showToast(
-        `${selected.length} selected: ${parts.join("; ")}.`,
+        `${selectedCount} selected: ${parts.join("; ")}.`,
         markFailed > 0 ? "warning" : "success"
       );
       setSelectionMode(false);
       setSelectedKeys(new Set());
       setMarkAction("none");
       setHideAction("none");
+      selectionFilterKeyRef.current = null;
+      fullSelectionRef.current = null;
     } catch (e) {
       showToast((e as Error).message, "error");
     } finally {
       setBulkBusy(false);
+      setBulkProgress(null);
     }
   }
 
@@ -2709,16 +2840,16 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
             </strong>
             <button
               type="button"
-              onClick={() => setSelectedKeys(new Set(visibleEntries.map(renderEntryKey)))}
-              disabled={bulkBusy}
+              onClick={() => void selectAll()}
+              disabled={bulkBusy || selectAllBusy}
               style={bulkControlStyle}
             >
-              Select all
+              {selectAllBusy ? "Selecting all…" : "Select all"}
             </button>
             <button
               type="button"
-              onClick={() => setSelectedKeys(new Set())}
-              disabled={bulkBusy || selectedKeys.size === 0}
+              onClick={() => clearSelection()}
+              disabled={bulkBusy || selectAllBusy || selectedKeys.size === 0}
               style={bulkControlStyle}
             >
               Clear
@@ -2776,7 +2907,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                     : 1,
               }}
             >
-              {bulkBusy ? "Applying…" : "Apply"}
+              {bulkBusy ? (bulkProgress ?? "Applying…") : "Apply"}
             </button>
           </div>
         )}

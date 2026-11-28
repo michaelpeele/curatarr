@@ -1,5 +1,72 @@
 # Curatarr — Progress
 
+## Multiselect "Select all" covers the whole filtered set — 2026-11-28
+
+Task: `plan.md` "When I use the multi select tool, and select all it only selects
+what has been lazy loaded … I would like select all to select all that the filter
+would match" ([sprint:packaging] queue).
+
+### What changed
+
+- `Curatarr.Api/LibraryGridEndpoints.cs`: extracted the shared
+  `LoadGridQueryAsync` (validation, SQL prefilter, projection, annotations,
+  `LibraryGridQuerySpec`) used by both `/api/library-entries` and the new
+  read-only `GET /api/library-entries/all-ids` (same filters minus offset/limit,
+  same auth + 404/400 validation). Added public pure helper
+  `BuildSelectionIds(rows, spec, annotations)` that pages
+  `LibraryEntriesQuery.Build` at `GridPaging.MaxLimit` (200) and emits
+  `{ total, items: [{ key, markId, sourceItemIds }] }`. Show episode ids come
+  from a full `ShowGrouping.BuildGroups` map (uncapped), not the 200-capped page
+  DTO. Deterministic ordinal de-duplication; `total` is the card count.
+- `Curatarr.Engine/LibraryGrid/LibraryGridDtos.cs`: added
+  `LibrarySelectionItemDto` / `LibrarySelectionIdsDto`.
+- `Curatarr.Web/src/api/client.ts`: added `LibrarySelectionIdsResponse` and
+  `listAllMatchingEntryIds()` sharing the grid's URLSearchParams serialization.
+- `Curatarr.Web/src/components/PosterGrid.tsx`: paged-mode Select all now fetches
+  the full filtered set, holds a filterKey→key→{markId,sourceItemIds} map, shows
+  a "Selecting all…" busy state, aborts stale fetches, and Apply uses the full
+  mapping (distinct markIds / all sourceItemIds) with bounded 50-id chunks and
+  progress text. Legacy `VITE_LIBRARY_PAGING=false` keeps visibleEntries.
+- `Curatarr.Tests/LibraryGridSelectionTests.cs` (new): filter parity vs paging
+  at limit 200, >200-episode expansion, mark targets, total = card count.
+
+### Commands and results (from repo root)
+
+```
+docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+  dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo
+-> Passed! Failed: 0, Passed: 310 (incl. 9 LibraryGridSelectionTests)
+```
+
+```
+./scripts/promote.sh --sandbox-only
+-> Build complete; sandbox smoke OK; WIZARD_ONLY=1 test-api.sh PASS;
+   "Sandbox verification PASSED." (first attempt hit a stale
+   curatarr-sandbox-merged container on :5174; stopped it and re-ran clean)
+```
+
+Manual sandbox verification (API-level, same endpoints the UI calls; no browser
+available in this environment), BASE=http://localhost:5001:
+
+- R movies: grid page `total=733` (60 rows, hasMore) vs
+  `all-ids total=733, items=733` — one Select all covers all 733, not one page.
+- Shows: grid `total=190` vs `all-ids items=190`; largest group 1088 episodes,
+  17 groups >200 eps; sum sourceItemIds = 13757 = every Show row (uncapped).
+- Full-set Hide round-trip on shows: POST hidden-items -> `{"hidden":13757}`,
+  DELETE -> `{"removed":13757,"hidden":0}` (sandbox restored).
+- Filter parity grid.total == all-ids(total,items) for genre 28 (575),
+  genre 35 OR 18 (1339), letter M (108), view=hidden (0), unmatched (7),
+  studio A24 (1), network HBO (12), q=star (69).
+- Auth/validation parity: no-auth 401 (both), unknown library 404 (both),
+  bad mediaType 400.
+- Web bundle: sandbox serves `assets/index-AaZLHHaz.js` (matches build) and the
+  bundle contains `library-entries/all-ids` and "Selecting all".
+
+Prod promotion: NOT run. The live prod is the D4 blue/green slot stack
+(active_slot=green); the split `docker-compose.yml` web port 5173 collides with
+the running `ts-curatarr` container, and per `plan.md` prod promotion is manual
+and user-approved. `logs/promotions.log` has the new `[sandbox-only]` entry.
+
 ## Add opt-in merged slot compose for blue/green — 2026-11-28
 
 Task: `plan.md` "Add opt-in merged slot compose for blue/green, host ports
