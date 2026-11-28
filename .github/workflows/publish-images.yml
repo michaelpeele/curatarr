@@ -60,6 +60,18 @@ jobs:
             type=sha
             type=raw,value=latest,enable=${{ github.ref_type == 'tag' || github.event_name == 'release' }}
 
+      - name: Generate merged curatarr image tags
+        id: merged-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/curatarr
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' || github.event_name == 'release' }}
+
       - name: Build and push API image
         uses: docker/build-push-action@v6
         with:
@@ -83,3 +95,15 @@ jobs:
           labels: ${{ steps.web-meta.outputs.labels }}
           cache-from: type=gha,scope=curatarr-web
           cache-to: type=gha,mode=max,scope=curatarr-web
+
+      - name: Build and push merged curatarr image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Curatarr.Api/Dockerfile.merged
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.merged-meta.outputs.tags }}
+          labels: ${{ steps.merged-meta.outputs.labels }}
+          cache-from: type=gha,scope=curatarr
+          cache-to: type=gha,mode=max,scope=curatarr
