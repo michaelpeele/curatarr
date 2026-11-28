@@ -10,7 +10,7 @@ __CADDY_EMAIL_LINE__
 	redir /mockups /mockups/ 301
 
 	handle /mockups/* {
-		reverse_proxy 127.0.0.1:5173 {
+		reverse_proxy __MOCKUPS_UPSTREAM__ {
 			header_up Host {host}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Real-IP {remote_host}

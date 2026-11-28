@@ -9,11 +9,29 @@ if [[ ! -f "$ENV_FILE" && -f "$ROOT_DIR/configs/edge.env.example" ]]; then
   ENV_FILE="$ROOT_DIR/configs/edge.env.example"
 fi
 
-if [[ -f "$ENV_FILE" ]]; then
+load_env_file() {
+  local -a preset=()
+  local line key entry
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+    key="${BASH_REMATCH[1]}"
+    if [[ -v "$key" ]]; then
+      preset+=("$key=${!key}")
+    fi
+  done < "$ENV_FILE"
   set -a
   # shellcheck disable=SC1090
   . "$ENV_FILE"
   set +a
+  if [[ ${#preset[@]} -gt 0 ]]; then
+    for entry in "${preset[@]}"; do
+      export "${entry%%=*}"="${entry#*=}"
+    done
+  fi
+}
+
+if [[ -f "$ENV_FILE" ]]; then
+  load_env_file
 fi
 
 TEMPLATE_FILE="${EDGE_TEMPLATE_FILE:-$ROOT_DIR/configs/Caddyfile.template}"
@@ -28,6 +46,7 @@ CADDY_ADMIN="${CADDY_ADMIN:-localhost:2019}"
 SMTP_FROM="${SMTP_FROM:-}"
 CURATARR_DOMAIN="${CURATARR_DOMAIN:-}"
 STANDBY_DOMAIN="${STANDBY_DOMAIN:-:5181}"
+MOCKUPS_UPSTREAM="${MOCKUPS_UPSTREAM:-127.0.0.1:5173}"
 
 require_domain() {
   if [[ -z "$CURATARR_DOMAIN" || -z "$STANDBY_DOMAIN" ]]; then
@@ -98,9 +117,10 @@ render() {
   sed -e "s|__UPSTREAM_PORT__|${upstream}|g" \
       -e "s|__STANDBY_UPSTREAM_PORT__|${standby_upstream}|g" \
       -e "s|__CADDY_EMAIL_LINE__|${email}|g" \
+      -e "s|__MOCKUPS_UPSTREAM__|${MOCKUPS_UPSTREAM}|g" \
       "$TEMPLATE_FILE" > "$RENDERED_FILE"
-  printf 'Rendered Caddyfile for active slot %s (upstream 127.0.0.1:%s), standby slot %s (upstream 127.0.0.1:%s) to %s\n' \
-    "$slot" "$upstream" "$standby" "$standby_upstream" "$RENDERED_FILE"
+  printf 'Rendered Caddyfile for active slot %s (upstream 127.0.0.1:%s), standby slot %s (upstream 127.0.0.1:%s), mockups upstream %s to %s\n' \
+    "$slot" "$upstream" "$standby" "$standby_upstream" "$MOCKUPS_UPSTREAM" "$RENDERED_FILE"
 }
 
 status() {
@@ -113,6 +133,7 @@ status() {
   printf 'upstream=127.0.0.1:%s\n' "$upstream"
   printf 'standby_slot=%s\n' "$standby"
   printf 'standby_upstream=127.0.0.1:%s\n' "$standby_upstream"
+  printf 'mockups_upstream=%s\n' "$MOCKUPS_UPSTREAM"
   printf 'env_file=%s\n' "$ENV_FILE"
 }
 

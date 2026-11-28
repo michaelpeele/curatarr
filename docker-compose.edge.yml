@@ -29,6 +29,7 @@ services:
       ACTIVE_SLOT: ${ACTIVE_SLOT:-blue}
       CADDY_ADMIN: ${CADDY_ADMIN:-localhost:2019}
       SMTP_FROM: ${SMTP_FROM:-}
+      MOCKUPS_UPSTREAM: ${MOCKUPS_UPSTREAM:-127.0.0.1:5173}
       EDGE_TEMPLATE_FILE: /workspace/configs/Caddyfile.template
       EDGE_STATE_DIR: /workspace/state
     volumes:
