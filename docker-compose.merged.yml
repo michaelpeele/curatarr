@@ -1,0 +1,90 @@
+# ─── Curatarr Merged Dev Compose (opt-in) ───────────────────────────────────
+# Single-service merged image (API + SPA on 5173) behind Tailscale.
+# The split stack in docker-compose.yml remains the default.
+# Usage: docker compose -f docker-compose.merged.yml up -d --build
+
+services:
+  merged:
+    image: curatarr:${CURATARR_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: Curatarr.Api/Dockerfile.merged
+    container_name: ${APP_NAME}-merged
+    restart: unless-stopped
+    # Shares Tailscale's network namespace dynamically
+    network_mode: "service:tailscale"
+    depends_on:
+      - tailscale
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - TMDB__ApiKey=${TMDB_KEY:-}
+      # SMTP email (invite/reset links). Empty SMTP_HOST = console
+      # fallback (links logged to `docker logs`, dev mode).
+      - Smtp__Host=${SMTP_HOST:-}
+      - Smtp__Port=${SMTP_PORT:-587}
+      - Smtp__User=${SMTP_USER:-}
+      - Smtp__Password=${SMTP_PASSWORD:-}
+      - Smtp__From=${SMTP_FROM:-}
+      - MEDIA_ROOT=/media
+      - OUTPUT_ROOT=/output
+      - Frontend__BaseUrl=${FRONTEND_BASE_URL:-http://localhost:5173}
+    volumes:
+      - ${HOST_MEDIA_DIR}:/media:ro
+      - ${MERGED_OUTPUT_ROOT:-${HOST_OUTPUT_DIR:-./output}}:/output:rw
+      - ${HOST_MEDIA_DIR}:/Volumes/data:ro
+      - app-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5173/api/bootstrapped || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  tailscale:
+    image: tailscale/tailscale:latest
+    container_name: ts-${APP_NAME}
+    restart: unless-stopped
+    hostname: ${APP_NAME} # Subdomain will dynamically match the project name
+    volumes:
+      - ./${APP_NAME}-tailscale-data:/var/lib/tailscale
+      - /var/run/docker.sock:/var/run/docker.sock
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_ADMIN
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:-}
+      - TS_EXTRA_ARGS=${TS_EXTRA_ARGS:-}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/var/lib/tailscale/serve.json
+    # svc:curatarr-standby targets http://localhost:5181 inside this container.
+    # Bridge that loopback port to the host's tailnet-only standby listener.
+    post_start:
+      - command:
+          - sh
+          - -c
+          - |
+            set -eu
+            cat > /var/lib/tailscale/standby-bridge.sh <<'EOF'
+            #!/bin/sh
+            exec nc 172.22.0.1 5181
+            EOF
+            chmod +x /var/lib/tailscale/standby-bridge.sh
+            if ! nc -z 127.0.0.1 5181 2>/dev/null; then
+              setsid nc -lk -p 5181 -s 127.0.0.1 -e /var/lib/tailscale/standby-bridge.sh >/dev/null 2>&1 &
+            fi
+            if ! nc -z ::1 5181 2>/dev/null; then
+              setsid nc -lk -p 5181 -s ::1 -e /var/lib/tailscale/standby-bridge.sh >/dev/null 2>&1 &
+            fi
+    ports:
+      - "${WEB_LOCAL_PORT:-5173}:5173"
+    networks:
+      - net
+
+networks:
+  net:
+    driver: bridge
+
+volumes:
+  app-data:
+    name: ${APP_NAME}-data # Keeps the named volume cleanly tied to the app name
