@@ -2540,3 +2540,120 @@ existing gap recorded in `Verify the amd64 build and doctor profile —
   contains hardcoded test passwords in its login fixtures, so credential
   screening skipped it. Only this record and this task's `plan.md` marker are
   part of the validation commit.
+
+## Add opt-in merged sandbox compose on host `5174` — 2026-11-28
+
+Task: `plan.md` "Add opt-in merged sandbox compose on host `5174`, sandbox cookie,
+`Testing__InviteSink=1`, isolated combined `/output`, and `sandbox-data` volume"
+([sprint:packaging]). Compose-only change; prod/split compose and the Looparr
+repository are unchanged.
+
+### What changed
+
+- New `docker-compose.merged.sandbox.yml` (opt-in). Single `merged` service
+  (`container_name: curatarr-sandbox-merged`, `restart: "no"`) building
+  `curatarr:${CURATARR_VERSION:-latest}` from `Curatarr.Api/Dockerfile.merged`.
+  Project `name: curatarr-sandbox`. Host `5174:5173`. No Tailscale service, no
+  `network_mode`, no `TS_*`, no Docker socket, no `cap_add`, no `post_start`.
+- Environment forces console email fallback (`Smtp__Host=`/`User=`/`Password=`/
+  `From=` empty, `Smtp__Port=587`) even if host `.env` sets SMTP; `Frontend__BaseUrl`
+  uses `${MERGED_SANDBOX_FRONTEND_BASE_URL:-http://localhost:5174}` (not
+  `FRONTEND_BASE_URL`); `Cookie__Name=curatarr.sandbox.auth`; `Testing__InviteSink=1`.
+- Volumes exactly: `${HOST_MEDIA_DIR}:/media:ro`,
+  `${MERGED_OUTPUT_ROOT:-${SANDBOX_OUTPUT_DIR:-/tmp/curatarr-sandbox/output}}:/output:rw`,
+  `${HOST_MEDIA_DIR}:/Volumes/data:ro`, `sandbox-data:/app/data`. One combined
+  `/output` mount; named volume `curatarr-sandbox-data`.
+- Healthcheck against container `http://localhost:5173/api/bootstrapped`
+  (`curl -fs`, 30s/10s/5/40s).
+
+### Commands and results
+
+Pre-existing dirty paths (left unstaged, never staged): `Curatarr.Engine/Curatarr.Engine.csproj`,
+`Curatarr.Engine/LibraryScanner.cs`, `Curatarr.Web/src/components/PosterGrid.tsx`,
+`test-api.sh`, `test-membership.sh`, and untracked
+`.project_documents/PLAN-merge-api-and-web-into-one-container-image-v1-1-see-plan-looparr-packaging-md-pr.md`,
+`Curatarr.Tests/{LibraryScanner,MetadataProvider,SymlinkEngine}Tests.cs`.
+
+```
+HOST_MEDIA_DIR=./media docker compose -f docker-compose.merged.sandbox.yml config
+```
+-> `name: curatarr-sandbox`; one service `merged`; `published: "5174"` target
+`5173`; `Cookie__Name: curatarr.sandbox.auth`; `Testing__InviteSink: "1"`; single
+`/output` bind `source: /tmp/curatarr-sandbox/output`; volume `name:
+curatarr-sandbox-data`; healthcheck target `:5173`; no Tailscale/network_mode.
+
+```
+docker compose -f docker-compose.merged.yml build merged
+```
+-> `Image curatarr:latest Built` (cached layers).
+
+```
+docker compose -f docker-compose.sandbox.yml down
+```
+-> split sandbox web+api removed; `ss -ltnp | grep :5174` -> nothing on 5174.
+
+```
+HOST_MEDIA_DIR=./media docker compose -f docker-compose.merged.sandbox.yml up -d --force-recreate
+```
+-> container `curatarr-sandbox-merged` Started.
+
+Bounded wait `http://localhost:5174/api/bootstrapped` -> `{"isBootstrapped":true}`
+HTTP 200 (ready after 2 tries).
+
+Smoke (host 5174): root `HTTP 200` `<!doctype html>`; client route `/library`
+`HTTP 200` HTML; `assets/index-DnkJJPwv.js` `HTTP 200`; `/api/bootstrapped`
+`{"isBootstrapped":true}` `HTTP 200`. Served bundle `assets/index-DnkJJPwv.js`
+matches `/app/wwwroot/assets/index-DnkJJPwv.js` inside the new image.
+
+```
+BASE=http://localhost:5174 WIZARD_ONLY=1 ./test-api.sh
+```
+-> exit 0. Verbatim:
+```
+=== 0) Wizard gate: isBootstrapped + one-shot bootstrap guard ===
+{"isBootstrapped":true}
+  -> isBootstrapped=true
+  -> bootstrapped DB: skipping happy path (guard-only mode)
+{"error":"Admin user already exists. Use the normal login flow."}
+400
+  -> PASS: one-shot guard holds (400, 'already exists')
+
+WIZARD_ONLY=1 set -- stopping after section 0.
+```
+Counts (WIZARD_ONLY exits before the PASS/FAIL summary line): PASS 1, FAIL 0, exit 0.
+
+Login `POST /api/auth/login` (body uses `email`, not `username`) with
+`michael.peele@gmail.com` / `Passw0rd!123` into `/tmp/ck-sandbox.txt` -> `HTTP 200`.
+`Set-Cookie` contains `curatarr.sandbox.auth=...`; no `curatarr.auth=` set.
+
+`GET /api/test/invites` (cookie) -> `HTTP 200` body `[]` (non-404).
+
+Grep `Testing__InviteSink` across compose files: present in
+`docker-compose.merged.sandbox.yml:48` (new) and `docker-compose.sandbox.yml:57`
+(pre-existing split sandbox, unchanged). Absent from `docker-compose.yml`,
+`docker-compose.merged.yml`, `docker-compose.release.yml`, `docker-compose.slot.yml`,
+`docker-compose.edge.yml`. Note: the task expected it only in the new sandbox
+compose, but the pre-existing split sandbox already sets it; that file is out of
+scope and was left unchanged. No prod/merged/release/slot leakage.
+
+```
+docker compose -f docker-compose.merged.sandbox.yml exec -T merged sh -c 'mkdir -p /output/VirtualLibraries && touch .../.merged-sandbox-check && ls -l ... && rm ...'
+```
+-> `-rw-r--r-- 1 app app 0 ... /output/VirtualLibraries/.merged-sandbox-check`, exit 0.
+
+`docker inspect curatarr-sandbox-merged` mounts: exactly one `/output` bind
+(`/tmp/curatarr-sandbox/output`, rw, no nested `/output/...`); `/media` and
+`/Volumes/data` binds read-only (`RW:false`); volume `curatarr-sandbox-data` ->
+`/app/data`.
+
+Cache-busted bundle: `curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o 'assets/index-[^"]*'`
+-> `assets/index-DnkJJPwv.js` and `assets/index-fENfh4zq.css`.
+
+### Not verified
+
+- No browser/UI visual verification (not required; served-bundle hash recorded).
+- Environment-gated sections of `test-api.sh` not run (INVITE_E2E, ROLE_E2E,
+  SOURCE_ROOTS_E2E, VIRTUAL_LIBS_E2E, PATH_MAPPINGS_E2E).
+- No prod promotion, deploy, cutover, slot change, or D4 run; prod untouched.
+- Pre-existing dirty files remain unstaged. Only `docker-compose.merged.sandbox.yml`,
+  this record, and the `plan.md` marker are in the commit.

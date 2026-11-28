@@ -1,0 +1,63 @@
+# ─── Curatarr Merged Sandbox Compose (opt-in) ─────────────────────────────
+# Opt-in merged single-container image (API + SPA on 5173) exposed on host
+# 5174 for sandbox verification.
+#
+# WARNING: host 5174 collides with the split sandbox web container
+# (docker-compose.sandbox.yml publishes web on 5174). Use this compose only
+# when the split sandbox is stopped:
+#   docker compose -f docker-compose.sandbox.yml down
+#
+# Usage:
+#   HOST_MEDIA_DIR=./media docker compose -f docker-compose.merged.sandbox.yml up -d
+#
+# Shares nothing with prod: own project name, container, ports, DB volume
+# (curatarr-sandbox-data), isolated combined /output, and sandbox cookie.
+# No Tailscale, no Docker socket, no network_mode.
+
+name: curatarr-sandbox
+
+services:
+  merged:
+    image: curatarr:${CURATARR_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: Curatarr.Api/Dockerfile.merged
+    container_name: curatarr-sandbox-merged
+    restart: "no"
+    ports:
+      - "5174:5173"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - TMDB__ApiKey=${TMDB_KEY:-}
+      # Force empty SMTP so the console email fallback stays active even if the
+      # host `.env` sets SMTP (links logged to `docker logs`, no real mail).
+      - Smtp__Host=
+      - Smtp__Port=587
+      - Smtp__User=
+      - Smtp__Password=
+      - Smtp__From=
+      - MEDIA_ROOT=/media
+      - OUTPUT_ROOT=/output
+      # Do not use FRONTEND_BASE_URL: its `.env.example` default is 5173.
+      - Frontend__BaseUrl=${MERGED_SANDBOX_FRONTEND_BASE_URL:-http://localhost:5174}
+      # Cookies ignore ports: a distinct name keeps sandbox logins separate
+      # from prod's `curatarr.auth`.
+      - Cookie__Name=curatarr.sandbox.auth
+      # Test-only: exposes Admin-only /api/test/invites for the opt-in
+      # accept-invite integration test. Never set in prod.
+      - Testing__InviteSink=1
+    volumes:
+      - ${HOST_MEDIA_DIR}:/media:ro
+      - ${MERGED_OUTPUT_ROOT:-${SANDBOX_OUTPUT_DIR:-/tmp/curatarr-sandbox/output}}:/output:rw
+      - ${HOST_MEDIA_DIR}:/Volumes/data:ro
+      - sandbox-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5173/api/bootstrapped || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  sandbox-data:
+    name: curatarr-sandbox-data
