@@ -2734,3 +2734,86 @@ Cache-busted bundle: `curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o
 - No prod promotion, deploy, cutover, slot change, or D4 run; prod untouched.
 - Pre-existing dirty files remain unstaged. Only `docker-compose.merged.sandbox.yml`,
   this record, and the `plan.md` marker are in the commit.
+
+## Merged selection in `scripts/promote.sh` (sprint:packaging)
+
+Task: Add explicit merged selection to `scripts/promote.sh` with sandbox-first
+verification, prod checks, slot checks, and split default unchanged.
+
+### Change
+
+- Added opt-in `--merged` flag (default `0`) that combines with every existing
+  mode: full, `--sandbox-only`, `--prod-only`, `--seed`, `--status`,
+  `--deploy-standby [--check]`, `--smoke-standby`, `--flip --confirm-cutover`,
+  `--rollback --confirm-cutover`.
+- Compose/service selection now branches on `$MERGED` via path variables while
+  the split (no-flag) path stays byte-for-byte equivalent in behavior:
+  - Build: split `docker compose build api web`; merged
+    `docker compose -f docker-compose.merged.yml build merged`.
+  - Sandbox: split `docker-compose.sandbox.yml` @ `:5001`; merged
+    `docker-compose.merged.sandbox.yml` @ `:5174`.
+  - Prod: split `docker-compose.yml` services `api web` @ `:5000`; merged
+    `docker-compose.merged.yml` service `merged` @ `:5173`.
+  - Slot: split `docker-compose.slot.yml` services `api web`; merged
+    `docker-compose.merged.slot.yml` service `merged` (only `WEB_LOCAL_PORT`).
+- `verify_sandbox` (merged) first stops the split sandbox to free host 5174,
+  recreates the merged sandbox, waits on `:5174/api/bootstrapped`, smokes
+  `:5174`, runs `BASE=http://localhost:5174 WIZARD_ONLY=1 ./test-api.sh`, then
+  confirms no split sandbox container remains on 5174. `--seed` downs the merged
+  sandbox, runs `./scripts/sandbox-seed.sh --null-ratings 1500` (same
+  `curatarr-sandbox-data` volume), and brings it back up.
+- `promote_prod` (merged) refuses to run if host 5173 is already published
+  (split prod), naming `docker-compose.yml` and leaving prod untouched; otherwise
+  deploys `merged` and smokes `:5173`.
+- Slot helpers (`set_slot_output_mode`, `d4_deploy_standby`, `d4_flip`,
+  `d4_rollback`) use `$SLOT_COMPOSE` + `merged` (and `stop merged`), preserving
+  `OUTPUT_MOUNT_MODE` ro/rw and `--check`. `d4_smoke_standby` (merged) needs only
+  `WEB_LOCAL_PORT`, smokes the single port, keeps `COOKIE_NAME=curatarr.auth`
+  and `verify_slot_db`. `d4_status` works for both via `$SLOT_COMPOSE`.
+- New `assert_merged_slot_port_free` fails clearly (naming
+  `docker-compose.slot.yml`) if the target `WEB_LOCAL_PORT` is already published
+  by the split slot stack; the split stack is never stopped automatically.
+- `usage` keeps all split text and adds a "Merged single-container mode
+  (opt-in)" section.
+
+### Verification (from repo root)
+
+- `bash -n scripts/promote.sh` -> pass.
+- `shellcheck scripts/promote.sh` -> only the pre-existing SC2034 for the unused
+  `ACTIVE_FILE` (present on `HEAD` too); no new warnings. Installed shellcheck
+  0.10.0 via `apt-get` for this run.
+- `./scripts/promote.sh --help` -> lists `--merged` and keeps every split mode.
+- `docker compose -f docker-compose.yml config --services` -> `api`, `web`,
+  `tailscale` (split default unchanged).
+- `docker compose -f docker-compose.merged.yml config --services` -> `merged`,
+  `tailscale`.
+- `docker compose -f docker-compose.merged.slot.yml --env-file
+  configs/slot-blue.env.example config --quiet` and the green example -> exit 0.
+- `./scripts/promote.sh --merged --sandbox-only` -> exit 0. Merged image
+  `curatarr:latest` built; split sandbox stopped; merged sandbox recreated on
+  `:5174`; `smoke http://localhost:5174 sandbox` -> OK; `BASE=http://localhost:5174
+  WIZARD_ONLY=1 ./test-api.sh` -> exit 0 (PASS 1, FAIL 0, guard-only); only
+  `curatarr-sandbox-merged` publishes 5174 (no split sandbox left).
+- `./scripts/promote.sh --merged --status` -> exit 0; slots blue(active, rw)/
+  green(standby, ro), cookie `curatarr.auth`, edge upstreams 15173/15273.
+- `./scripts/promote.sh --merged --deploy-standby --check` -> exit 0;
+  `deploy-check OK ... output_mode=ro` (no containers started).
+- `./scripts/promote.sh --merged --smoke-standby` -> exit 0; single-port smoke on
+  15273 OK, `verify_slot_db` green `integrity_check=ok`, output_mode=ro.
+- Prod conflict guard: `./scripts/promote.sh --merged --prod-only` -> exit 1,
+  "host 5173 is already published by: ts-curatarr ... Prod was not changed";
+  split prod containers unchanged (up 16h). No prod mutation.
+- Slot conflict guard: `GREEN_ENV_FILE=<tmp> ./scripts/promote.sh --merged
+  --deploy-standby` -> exit 1, "host 15273 is already published by:
+  curatarr-green-web ... No slot change was made"; green slot unchanged.
+- Failure ordering: `full` runs `build_images` -> `verify_sandbox` ->
+  `promote_prod`; any non-zero aborts via the ERR trap before prod/slot mutation.
+
+### Not verified
+
+- Live merged prod deploy (`--merged --prod-only`), `--flip`, and `--rollback`
+  mutate production and were not run; validated via `config` and the conflict
+  guards only. Live deploy is pending explicit operator approval.
+- No browser/UI visual verification.
+- Pre-existing dirty files remain unstaged. Only `scripts/promote.sh`, this
+  record, and the `plan.md` marker are in the commit.

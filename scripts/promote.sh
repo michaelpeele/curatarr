@@ -8,6 +8,7 @@
 #   ./scripts/promote.sh --sandbox-only  # build + sandbox check, stop for manual web testing
 #   ./scripts/promote.sh --prod-only     # deploy already-verified images after manual checks
 #   ./scripts/promote.sh --seed          # full, but reseed the sandbox DB from prod first
+#   ./scripts/promote.sh --merged        # same flow for the single-container merged image
 #
 # Optional env: ADMIN_EMAIL, ADMIN_PASSWORD (defaults to the documented local admin).
 set -Eeuo pipefail
@@ -48,6 +49,17 @@ files default to configs/slot-<blue|green>.env.
 Slot /output mounts default to ro via OUTPUT_MOUNT_MODE; D4 modes set rw only on
 the active slot. Proxy-facing slots must keep COOKIE_NAME=curatarr.auth.
 
+Merged single-container mode (opt-in):
+  --merged                   Use the single-container merged image (API + SPA on
+                             one port) for every mode above. Sandbox host :5174,
+                             prod host :5173, slots publish only WEB_LOCAL_PORT
+                             (no API port). Proxy-facing slots keep
+                             COOKIE_NAME=curatarr.auth and OUTPUT_MOUNT_MODE
+                             ro (standby) / rw (active) parity with the split
+                             stack. The split stack is never stopped or altered
+                             automatically: a prod/slot port conflict fails
+                             clearly without changing it.
+
 Cutover is a separate, user-approved operation. This script never changes
 production routing without --confirm-cutover.
 EOF
@@ -60,11 +72,13 @@ MODE=full
 SEED=0
 CONFIRM_CUTOVER=0
 CHECK_ONLY=0
+MERGED=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sandbox-only|--prod-only|--status|--deploy-standby|--smoke-standby|--flip|--rollback)
       MODE="${1#--}" ;;
     --seed) SEED=1 ;;
+    --merged) MERGED=1 ;;
     --confirm-cutover) CONFIRM_CUTOVER=1 ;;
     --check) CHECK_ONLY=1 ;;
     -h|--help)
@@ -85,7 +99,21 @@ if [[ $CONFIRM_CUTOVER -eq 1 && "$MODE" != flip && "$MODE" != rollback ]]; then
 fi
 
 SANDBOX_COMPOSE=docker-compose.sandbox.yml
+PROD_COMPOSE=docker-compose.yml
+SANDBOX_BASE_URL=http://localhost:5001
+PROD_BASE_URL=http://localhost:5000
 SLOT_COMPOSE="$ROOT/docker-compose.slot.yml"
+SLOT_SERVICES=(api web)
+SLOT_STOP_SERVICE=api
+if [[ $MERGED -eq 1 ]]; then
+  SANDBOX_COMPOSE=docker-compose.merged.sandbox.yml
+  PROD_COMPOSE=docker-compose.merged.yml
+  SANDBOX_BASE_URL=http://localhost:5174
+  PROD_BASE_URL=http://localhost:5173
+  SLOT_COMPOSE="$ROOT/docker-compose.merged.slot.yml"
+  SLOT_SERVICES=(merged)
+  SLOT_STOP_SERVICE=merged
+fi
 EDGE_SH="$ROOT/scripts/edge.sh"
 ACTIVE_FILE="$ROOT/state/active-slot"
 LOG_FILE="$ROOT/logs/promotions.log"
@@ -102,6 +130,12 @@ on_error() {
 trap 'on_error $LINENO' ERR
 
 fail() { log "ERROR: $*"; echo "$*" >&2; return 1; }
+
+port_publisher() { # port_publisher <host-port> -> container names publishing it
+  local port="$1"
+  { docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null || true; } \
+    | awk -F'\t' -v p=":${port}->" 'index($2, p) { print $1 }'
+}
 
 wait_ready() { # wait_ready <url> <label>
   local url="$1" label="$2" code=""
@@ -135,13 +169,23 @@ smoke() { # smoke <base-url> <label>
 }
 
 build_images() {
-  log "Building api + web images from the shared tree..."
-  docker compose build api web
+  if [[ $MERGED -eq 1 ]]; then
+    log "Building merged single-container image (curatarr:latest) from $PROD_COMPOSE..."
+    docker compose -f "$PROD_COMPOSE" build merged
+  else
+    log "Building api + web images from the shared tree..."
+    docker compose build api web
+  fi
   log "Build complete."
 }
 
 verify_sandbox() {
-  log "Recreating sandbox (:5001/:5174) from the new images..."
+  if [[ $MERGED -eq 1 ]]; then
+    log "Stopping split sandbox to free host 5174 (split stack is not modified otherwise)..."
+    docker compose -f docker-compose.sandbox.yml down || true
+  fi
+
+  log "Recreating sandbox ($SANDBOX_BASE_URL) from the new images..."
   docker compose -f "$SANDBOX_COMPOSE" up -d --force-recreate --no-build
 
   if [[ $SEED -eq 1 ]]; then
@@ -151,20 +195,39 @@ verify_sandbox() {
     docker compose -f "$SANDBOX_COMPOSE" up -d --no-build
   fi
 
-  wait_ready http://localhost:5001/api/bootstrapped "sandbox API"
-  smoke http://localhost:5001 sandbox
+  if [[ $MERGED -eq 1 ]]; then
+    local pub
+    pub=$(port_publisher 5174)
+    [[ -z "$pub" || "$pub" == *merged* ]] || \
+      fail "unexpected container '$pub' still publishes host 5174 (split sandbox not fully stopped)"
+  fi
+
+  wait_ready "$SANDBOX_BASE_URL/api/bootstrapped" "sandbox API"
+  smoke "$SANDBOX_BASE_URL" sandbox
 
   log "Running zero-write guard tests against sandbox..."
-  BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh
+  BASE="$SANDBOX_BASE_URL" WIZARD_ONLY=1 ./test-api.sh
 
   log "Sandbox verification PASSED."
 }
 
 promote_prod() {
-  log "Promoting verified images to prod (:5000/:5173)..."
-  docker compose up -d --no-build api web
-  smoke http://localhost:5000 prod
-  log "Prod deployment and smoke checks PASSED. Hard-refresh the browser to pick up the new web bundle."
+  if [[ $MERGED -eq 1 ]]; then
+    local pub
+    pub=$(port_publisher 5173)
+    if [[ -n "$pub" ]]; then
+      fail "host 5173 is already published by: $pub. Stop the conflicting stack first (split prod: docker compose -f docker-compose.yml down). Prod was not changed."
+    fi
+    log "Promoting verified merged image to prod (:5173)..."
+    docker compose -f "$PROD_COMPOSE" up -d --no-build merged
+    smoke "$PROD_BASE_URL" prod
+    log "Prod deployment and smoke checks PASSED. Hard-refresh the browser to pick up the new bundle."
+  else
+    log "Promoting verified images to prod (:5000/:5173)..."
+    docker compose up -d --no-build api web
+    smoke "$PROD_BASE_URL" prod
+    log "Prod deployment and smoke checks PASSED. Hard-refresh the browser to pick up the new web bundle."
+  fi
 }
 
 # ─── D4 blue/green helpers ────────────────────────────────────────────────────
@@ -266,6 +329,16 @@ slot_web_port() { # slot_web_port <env-file>
   sed -n 's/^WEB_LOCAL_PORT=//p' "$1" | tail -n 1
 }
 
+assert_merged_slot_port_free() { # assert_merged_slot_port_free <slot> <env-file>
+  local slot="$1" env_file="$2" web_port pub
+  web_port=$(slot_web_port "$env_file")
+  [[ -n "$web_port" ]] || fail "WEB_LOCAL_PORT missing in $env_file"
+  pub=$(port_publisher "$web_port")
+  if [[ -n "$pub" ]]; then
+    fail "host $web_port is already published by: $pub. Stop the split slot stack first (docker compose -f docker-compose.slot.yml --env-file <slot-env> down). No slot change was made."
+  fi
+}
+
 slot_expected_output_mode() { # slot_expected_output_mode <slot> <active>
   local slot="$1" active="$2"
   case "$slot" in
@@ -283,7 +356,7 @@ set_slot_output_mode() { # set_slot_output_mode <slot> <rw|ro>
   env_file=$(slot_env_file "$slot")
   [[ -f "$env_file" ]] || fail "missing env file for slot $slot: $env_file"
   log "Setting output mount mode for slot $slot to $mode..."
-  OUTPUT_MOUNT_MODE="$mode" docker compose -f "$SLOT_COMPOSE" --env-file "$env_file" up -d --force-recreate --no-build api web
+  OUTPUT_MOUNT_MODE="$mode" docker compose -f "$SLOT_COMPOSE" --env-file "$env_file" up -d --force-recreate --no-build "${SLOT_SERVICES[@]}"
   log "Output mount mode for slot $slot is now $mode."
 }
 
@@ -349,9 +422,12 @@ d4_deploy_standby() {
     echo "deploy-check OK: active=$active standby=$standby output_mode=$mode"
     return 0
   fi
+  if [[ $MERGED -eq 1 ]]; then
+    assert_merged_slot_port_free "$standby" "$env_file"
+  fi
   log "Recreating standby slot $standby from verified images with output_mode=$mode..."
   OUTPUT_MOUNT_MODE="$mode" docker compose -f "$SLOT_COMPOSE" --env-file "$env_file" \
-    up -d --force-recreate --no-build api web
+    up -d --force-recreate --no-build "${SLOT_SERVICES[@]}"
   log "DEPLOY-STANDBY complete: active_slot=$active standby_slot=$standby output_mode=$mode (routing unchanged)"
 }
 
@@ -369,12 +445,20 @@ d4_smoke_standby() {
   env_file=$(slot_env_file "$standby")
   [[ -f "$env_file" ]] || fail "missing env file for standby slot $standby: $env_file"
   require_public_cookie "$env_file" "$standby"
-  api_port=$(slot_api_port "$env_file")
-  web_port=$(slot_web_port "$env_file")
-  [[ -n "$api_port" && -n "$web_port" ]] || fail "API_LOCAL_PORT/WEB_LOCAL_PORT missing in $env_file"
-  log "active_slot=$active standby_slot=$standby api_port=$api_port web_port=$web_port output_mode=$expected_mode"
-  wait_ready "http://127.0.0.1:$web_port" "standby web $standby"
-  smoke "http://127.0.0.1:$api_port" "standby API $standby"
+  if [[ $MERGED -eq 1 ]]; then
+    web_port=$(slot_web_port "$env_file")
+    [[ -n "$web_port" ]] || fail "WEB_LOCAL_PORT missing in $env_file"
+    log "active_slot=$active standby_slot=$standby web_port=$web_port output_mode=$expected_mode"
+    wait_ready "http://127.0.0.1:$web_port" "standby web $standby"
+    smoke "http://127.0.0.1:$web_port" "standby $standby"
+  else
+    api_port=$(slot_api_port "$env_file")
+    web_port=$(slot_web_port "$env_file")
+    [[ -n "$api_port" && -n "$web_port" ]] || fail "API_LOCAL_PORT/WEB_LOCAL_PORT missing in $env_file"
+    log "active_slot=$active standby_slot=$standby api_port=$api_port web_port=$web_port output_mode=$expected_mode"
+    wait_ready "http://127.0.0.1:$web_port" "standby web $standby"
+    smoke "http://127.0.0.1:$api_port" "standby API $standby"
+  fi
   verify_slot_db "$standby" "${BACKUP_DB:-}"
   log "SMOKE-STANDBY complete: active_slot=$active standby_slot=$standby output_mode=$expected_mode"
 }
@@ -442,10 +526,13 @@ d4_flip() {
   domain=$(edge_domain)
   log "active_slot=$active standby_slot=$standby target_slot=$standby"
   log "Precondition: operator must hold a write freeze and have go/no-go approval."
+  if [[ $MERGED -eq 1 ]]; then
+    assert_merged_slot_port_free "$standby" "$standby_env_file"
+  fi
   set_slot_output_mode "$standby" rw
-  docker compose -f "$SLOT_COMPOSE" --env-file "$standby_env_file" stop api || true
+  docker compose -f "$SLOT_COMPOSE" --env-file "$standby_env_file" stop "$SLOT_STOP_SERVICE" || true
   restore_slot_db "$standby" "$backup_db" "$keys_dir"
-  OUTPUT_MOUNT_MODE=rw docker compose -f "$SLOT_COMPOSE" --env-file "$standby_env_file" up -d --no-build api web
+  OUTPUT_MOUNT_MODE=rw docker compose -f "$SLOT_COMPOSE" --env-file "$standby_env_file" up -d --no-build "${SLOT_SERVICES[@]}"
   d4_smoke_standby rw
   "$EDGE_SH" flip "$standby" --confirm-cutover || fail "edge flip failed"
   set_slot_output_mode "$active" ro
