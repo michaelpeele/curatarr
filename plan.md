@@ -70,8 +70,19 @@ Match wiring consumes the finished chain.
 
 ## Sprint: packaging — sprint:packaging
 
-- [ ] (plan) Merge API and web into one container image (v1.1) — see [PLAN-looparr-packaging.md](.project_documents/PLAN-looparr-packaging.md) [sprint:packaging]
-- [ ] (validation: Sprint) [Sprint] Validation [sprint:packaging]
+- [x] Add `SpaStaticFiles.cs` and map SPA static/default/fallback routes in `Curatarr.Api/Program.cs` without shadowing `/api/*`, `/hubs/*`, health, or Swagger [sprint:packaging]
+- [ ] Add `Curatarr.Api/Dockerfile.merged` with Node build, .NET publish, `wwwroot` copy, port `5173`, and `curatarr:${CURATARR_VERSION:-latest}` tag support [sprint:packaging]
+- [ ] Add static-file and fallback routing tests, including reserved-route exclusions and missing-asset `index.html` fallback [sprint:packaging]
+- [ ] Add opt-in merged dev compose with one service, port `5173`, combined `/output`, existing `app-data` volume, media mounts, and healthcheck [sprint:packaging]
+- [ ] Add opt-in merged sandbox compose on host `5174`, sandbox cookie, `Testing__InviteSink=1`, isolated combined `/output`, and `sandbox-data` volume [sprint:packaging]
+- [ ] Add opt-in merged release compose on host `5173`, GHCR `curatarr` image, existing `curatarr-data` volume, and combined `/output` [sprint:packaging]
+- [ ] Add opt-in merged slot compose for blue/green, host ports `15173`/`15273`, slot data volumes, cookie guard, and `OUTPUT_MOUNT_MODE` parity [sprint:packaging]
+- [ ] Add third `curatarr` GHCR image to `.github/workflows/publish-images.yml` with split tag parity and unchanged split publishing [sprint:packaging]
+- [ ] Add explicit merged selection to `scripts/promote.sh` with sandbox-first verification, prod checks, slot checks, and split default unchanged [sprint:packaging]
+- [ ] Add explicit merged selection to `scripts/d4-cutover.sh` and `scripts/d4-rehearsal.sh` with unchanged public ports, cookies, volumes, and verification semantics [sprint:packaging]
+- [ ] Parameterize `/mockups` upstream in `configs/Caddyfile.template`, `scripts/edge.sh`, and `configs/edge.env.example` without changing public routes [sprint:packaging]
+- [ ] Update deployment, README, technical, environment, and rollout docs with merged opt-in commands, rollback steps, and sandbox evidence in `.project_documents/PROGRESS.md` [sprint:packaging]
+- [x] (validation: Sprint) [Sprint] Validation [sprint:packaging]
 
 ## Sprint: scale and security — sprint:scale
 

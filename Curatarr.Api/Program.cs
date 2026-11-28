@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Serilog;
 using Serilog.Core;
@@ -249,7 +250,19 @@ builder.Services.AddHostedService<CalendarDateBackfillService>();
 // boundaries (Sprint 3).
 builder.Services.AddHostedService<LibraryScheduleService>();
 
+// Opt-in single-container SPA hosting uses files next to the API assembly.
+// ASPNETCORE_CONTENTROOT stays on /app/data and must not affect web root
+// discovery. Split api/web publishes have no index.html, so SPA hooks stay off.
+var spaWebRoot = SpaStaticFiles.WebRootPath;
+var spaEnabled = SpaStaticFiles.IsEnabled(spaWebRoot);
+
 var app = builder.Build();
+
+if (spaEnabled)
+{
+    app.Environment.WebRootPath = spaWebRoot;
+    app.Environment.WebRootFileProvider = new PhysicalFileProvider(spaWebRoot);
+}
 
 // Attach live log broadcasting after build (hub context is unavailable during
 // early Serilog setup). REST polling in the Logs page remains a fallback.
@@ -261,6 +274,12 @@ await SeedAsync(app.Services);
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
+
+if (spaEnabled)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
 
 app.MapHub<ScanHub>("/hubs/scan");
 app.MapHub<ActivityHub>("/hubs/activity");
@@ -1663,6 +1682,15 @@ static string NormalizePathKey(string? path)
     var p = (path ?? "").Trim().Replace('\\', '/');
     while (p.Length > 1 && p[^1] == '/') p = p[..^1];
     return p;
+}
+
+if (spaEnabled)
+{
+    var spaIndexPath = SpaStaticFiles.GetIndexPath(spaWebRoot);
+    app.MapFallback((HttpContext context) =>
+        SpaStaticFiles.IsFallbackEligible(context.Request)
+            ? Results.File(spaIndexPath, "text/html")
+            : Results.NotFound());
 }
 
 app.Run();
