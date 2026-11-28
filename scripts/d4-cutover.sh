@@ -36,6 +36,22 @@ export_env() {
 
 slot_container() { printf 'curatarr-%s-%s' "$1" "$SLOT_CONTAINER_SUFFIX"; }
 
+active_slot() {
+  local slot
+  slot=$(cat "$CUTOVER/active-slot" 2>/dev/null || printf 'blue')
+  case "$slot" in
+    blue|green) printf '%s' "$slot" ;;
+    *) printf 'blue' ;;
+  esac
+}
+
+standby_slot() {
+  case "$(active_slot)" in
+    blue) printf 'green' ;;
+    *) printf 'blue' ;;
+  esac
+}
+
 usage() {
   cat <<'EOF'
 Usage: scripts/d4-cutover.sh [--merged] <command>
@@ -56,8 +72,9 @@ Commands:
             Funnel to :5180. Public hostname stays
             https://curatarr.tail0307d.ts.net.
   verify    Verify public login, API, hubs, invite/reset routes, and output modes.
-  flip      Run promote.sh --flip --confirm-cutover after verification.
-            Passes --merged through when --merged is selected.
+  flip      Refresh the snapshot from the live active slot, reseed the standby
+            from it, then run promote.sh --flip --confirm-cutover after
+            verification. Passes --merged through when --merged is selected.
   finish    Stop the old prod api/web services after the verified flip.
   status    Run promote.sh --status against the production slots.
             Passes --merged through when --merged is selected.
@@ -210,6 +227,33 @@ restore_into_slot() { # restore_into_slot <blue|green>
   echo "Seeded slot $slot from production snapshot."
 }
 
+# Refresh the snapshot from the slot that is serving traffic without stopping it.
+# SQLite's online backup API takes a consistent read lock, so writes made after
+# the earlier `snapshot` step are captured instead of being lost when the standby
+# is reseeded at flip time.
+snapshot_active_slot() {
+  local slot vol
+  slot=$(active_slot)
+  vol="curatarr-$slot-data"
+
+  rm -f "$SNAPSHOT_DB" "$SNAPSHOT_DB-shm" "$SNAPSHOT_DB-wal"
+  docker run --rm \
+    -v "$vol:/data" \
+    -v "$CUTOVER:/backup" \
+    python:3.11-slim python3 -c \
+    'import sqlite3; s=sqlite3.connect("file:/data/curatarr.db?mode=ro", uri=True); d=sqlite3.connect("/backup/curatarr.db"); s.backup(d); d.execute("PRAGMA journal_mode=DELETE"); d.commit(); print("live backup ok journal_mode="+d.execute("PRAGMA journal_mode").fetchone()[0]); s.close(); d.close()'
+
+  rm -rf "$SNAPSHOT_KEYS"
+  docker run --rm \
+    -v "$vol:/data:ro" \
+    -v "$CUTOVER:/backup" \
+    python:3.11-slim sh -c \
+    'mkdir -p /backup/data-protection-keys && cp -a /data/data-protection-keys/. /backup/data-protection-keys/ && chown -R 1654:1654 /backup/data-protection-keys'
+
+  verify_snapshot | tee "$CUTOVER/snapshot-check.txt"
+  echo "Snapshot refreshed from the live $slot slot."
+}
+
 wait_url() { # wait_url <url> <label>
   local url="$1" label="$2" code=""
   for _ in $(seq 1 60); do
@@ -314,6 +358,18 @@ verify() {
 flip() {
   prepare
   require_snapshot
+
+  # Writes made since the `snapshot` step live only in the active slot. Refresh
+  # from it and reseed the standby so the flip cannot roll them back.
+  local target target_env
+  target=$(standby_slot)
+  if [[ "$target" == "blue" ]]; then target_env="$BLUE_ENV"; else target_env="$GREEN_ENV"; fi
+
+  snapshot_active_slot
+  echo "Reseeding standby $target from the refreshed snapshot..."
+  docker compose -f "$SLOT_COMPOSE" --env-file "$target_env" stop "${SLOT_SERVICES[@]}" >/dev/null 2>&1 || true
+  restore_into_slot "$target"
+
   local promote_args=(--flip --confirm-cutover)
   if [[ $MERGED -eq 1 ]]; then promote_args+=(--merged); fi
   "$ROOT/scripts/promote.sh" "${promote_args[@]}"
