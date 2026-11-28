@@ -36,6 +36,8 @@ Task markers used below:
 
 ## Sprint: test baseline — sprint:baseline
 
+- [x] Add the same sources from Curatarr for TV shows (type is show on the UI in curatarr) to splitarr so I can try out processing when done.
+- [x] When I open settings -> metadata providers it just shows a 404 error inside the box with the save button
 - [x] Right Align settings text to match the rest of sidebar options
 - [x] Restore the green xUnit baseline — see [PLAN-looparr-baseline.md](.project_documents/PLAN-looparr-baseline.md) [sprint:baseline]
 - [x] (validation: Backend) [Backend] Validation [sprint:baseline]
@@ -63,7 +65,7 @@ Match wiring consumes the finished chain.
 - [x] Extend `test-api.sh` with endpoint-group and role coverage — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#api-and-role-coverage) [sprint:tests]
 - [x] Cover path mapping and SignalR scan progress — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#path-mapping-and-signalr-progress) [sprint:tests]
 - [x] Complete wizard and folder-symlink browser validation — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#browser-validation) [sprint:tests]
-- [ ] Verify the amd64 build and doctor profile — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#amd64-and-doctor) [sprint:tests]
+- [x] Verify the amd64 build and doctor profile — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#amd64-and-doctor) [sprint:tests]
 - [ ] (validation: Sprint) [Sprint] Validation [sprint:tests]
 
 ## Sprint: packaging — sprint:packaging
@@ -93,6 +95,8 @@ Match wiring consumes the finished chain.
 
 - [ ] (plan) Restructure the web frontend with Atomic Design — see [PLAN-looparr-refactor.md](.project_documents/PLAN-looparr-refactor.md) [sprint:refactor]
 - [x] (validation: Frontend) [Frontend] Validation [sprint:refactor]
+- [ ] When I use the multi select tool, and select all it only selects what has been lazy loaded so I had to do about 20 pages of selects for R movies to hide. I would like select all to select all that the filter would match
+- [ ] Selecting genre in rule should allow me select one or more genre names from the list rather than requiring me to go lookup an id
 
 ## Out of scope here
 

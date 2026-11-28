@@ -2318,3 +2318,84 @@ Precondition failed, so no builds or doctor profile checks were run.
 - Exact gap: no `doctor` service and no `doctor` profile in any
   `docker-compose*.yml`; only `doctor/Dockerfile` exists.
 - No compose file was changed. `plan.md` marker stays `- [ ]`.
+
+## Fix Settings -> Metadata Providers 404 (stale production slot image) — 2026-11-28
+
+The metadata-provider settings feature was already implemented and correct in the
+tree; the 404 came from the active production slot running an image that predates
+it. No source or migration changes were needed. This task built the current tree,
+verified it in the sandbox, and deployed the verified images to the standby slot.
+The production cutover was **not** performed (operator-approved step).
+
+### Root cause (read-only confirmation)
+
+- Active slot `blue` (edge upstream `127.0.0.1:15173`) ran
+  `ghcr.io/michaelpeele/curatarr-api:1.1.4` (built 2026-11-20), which predates the
+  metadata-provider commits.
+- `GET http://127.0.0.1:15100/api/settings/metadata-providers` -> **404**
+  (login and `/api/me` -> 200), standby `green` :15200 -> **404**, standalone
+  `curatarr-api` :5000 (image built today) -> **401** (route exists, auth required).
+- The served blue web bundle `assets/index-DdHbIt06.js` already contains the
+  Metadata Providers page, so the card rendered and the API call 404'd.
+
+### Sandbox fixture note (sandbox volume only)
+
+`curatarr-sandbox-data` had no `michael.peele@gmail.com` account (only `e2eadmin`
+and `metadatarr-check@example.com`, both Admin, unknown passwords), so
+`promote.sh`'s documented-admin smoke returned 401. Fixed inside the sandbox
+volume only: registered `michael.peele@gmail.com`, stopped the sandbox api,
+promoted that user to `Admin` in `AspNetUserRoles`, restarted the api. Prod and
+the slot volumes were not touched.
+
+### Commands and results
+
+1. `./scripts/promote.sh --sandbox-only` -> **PASSED**
+   - `docker compose build api web` (api `b73ac4c5179a`, web `c7a0499c9523`)
+   - sandbox recreated on :5001/:5174, `/api/bootstrapped` 200, `sandbox smoke: OK`
+   - `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` -> one-shot guard
+     PASS (400 "already exists"), `Sandbox verification PASSED`.
+2. `BASE=http://localhost:5001 ./test-api.sh` (full suite, sandbox only) ->
+   **PASS 5 / FAIL 0, ALL SECTIONS PASSED**
+   - 3b metadata GET/PUT/reload: saved order `["tvdb","tmdb"]` persists -> PASS
+   - 3c invalid orders (duplicate, unknown, empty, control-character, missing,
+     wrong-arity) -> all HTTP 400
+   - 3d snapshot: TVDB known and `configured:false`; unknown provider 400;
+     TVDB without `providerItemId` 400; search candidates carry
+     `provider`/`providerItemId` -> PASS
+   - 6b non-admin GET/PUT -> 403 (Admin-only gate)
+3. Served sandbox bundle: `curl -fsS "http://localhost:5174/?v=$(date +%s)" |
+   grep -o 'assets/index-[^"]*'` -> `assets/index-DnkJJPwv.js`
+   (css `assets/index-fENfh4zq.css`).
+4. Deploy + smoke standby (routing unchanged, active slot still blue):
+   - tagged the verified images `ghcr.io/michaelpeele/curatarr-{api,web}:1.1.7`
+   - `GREEN_ENV_FILE=state/cutover/green.env ./scripts/promote.sh --deploy-standby`
+     -> `DEPLOY-STANDBY complete: active_slot=blue standby_slot=green output_mode=ro`
+   - `GREEN_ENV_FILE=state/cutover/green.env ./scripts/promote.sh --smoke-standby`
+     -> `standby API green smoke: OK`, DB `integrity_check=ok`,
+     `AspNetUsers=2 VirtualLibraries=4 SourceItems=82490`, `SMOKE-STANDBY complete`
+   - standby API login as the documented admin -> 200;
+     `GET http://localhost:15200/api/settings/metadata-providers` -> **200**
+     (was 404) with body
+     `{"providers":[{"id":"tmdb",...},{"id":"tvdb","configured":false}],"order":["tmdb","tvdb"]}`
+   - standby web bundle `assets/index-DnkJJPwv.js` (matches the verified sandbox bundle)
+   - active blue :15100 still returns 404 (unchanged, still on 1.1.4)
+
+### Pending operator action (not done here)
+
+Production cutover is **not** done. The edge still points at blue
+(`active_slot=blue`, upstream `127.0.0.1:15173`), so the public site keeps
+serving the stale 1.1.4 API until the operator runs, with a write freeze and a
+final `BACKUP_DB` snapshot:
+
+```
+GREEN_ENV_FILE=state/cutover/green.env ./scripts/promote.sh --flip --confirm-cutover
+```
+
+(`GREEN_ENV_FILE` is required because the real slot env files live in
+`state/cutover/`, not `configs/`; `state/cutover/green.env` now pins
+`CURATARR_RELEASE_TAG=1.1.7`, the locally built verified images.)
+
+### Not verified
+
+- No prod cutover, no prod writes, no changes to the active blue slot.
+- No source, schema or migration changes; `plan.md` marker flipped for this task only.
