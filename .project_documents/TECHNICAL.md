@@ -194,6 +194,44 @@ Owner membership in a single transaction.
 | `web` | `curatarr-web:${CURATARR_VERSION:-latest}`, built from `Curatarr.Web/Dockerfile` | through Tailscale; host `${WEB_LOCAL_PORT:-5173}:80` | nginx + SPA |
 | `tailscale` | `tailscale/tailscale:latest` | host `${WEB_LOCAL_PORT:-5173}:80` | Tailscale sidecar / Funnel |
 
+### Merged (opt-in) compose variants
+
+The split services table above is unchanged and remains the default. Each merged variant runs the
+API and SPA in one `merged` service on container port `5173`; only the host port differs.
+
+| Variant | Compose file | Host port | Data volume | Image |
+|---------|--------------|-----------|-------------|-------|
+| Dev | `docker-compose.merged.yml` | `${WEB_LOCAL_PORT:-5173}` (5173) | `app-data` (name `${APP_NAME}-data`) | local build `curatarr:${CURATARR_VERSION:-latest}` from `Curatarr.Api/Dockerfile.merged` |
+| Sandbox | `docker-compose.merged.sandbox.yml` | `5174:5173` | `sandbox-data` (name `curatarr-sandbox-data`) | same local build |
+| Release | `docker-compose.merged.release.yml` | `${WEB_LOCAL_PORT:-5173}` (5173) | external `curatarr-data` | `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}` |
+| Slot (blue/green) | `docker-compose.merged.slot.yml` | blue `15173:5173` / green `15273:5173` (`WEB_LOCAL_PORT`) | `slot-data` (name `curatarr-${SLOT_NAME}-data`) | `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}` |
+
+All merged variants mount one combined `/output` instead of the split API output plus web virtual
+libraries mount. Dev/release use
+`${MERGED_OUTPUT_ROOT:-${HOST_OUTPUT_DIR:-./output}}:/output:rw`; the sandbox uses
+`${MERGED_OUTPUT_ROOT:-${SANDBOX_OUTPUT_DIR:-/tmp/curatarr-sandbox/output}}:/output:rw`; the slot
+uses `${HOST_OUTPUT_DIR}:/output:${OUTPUT_MOUNT_MODE:-ro}` with `rw` only on the active slot.
+`MERGED_OUTPUT_ROOT` overrides the host path for dev/release/sandbox; slots continue to use
+`HOST_OUTPUT_DIR`.
+
+Cookies: dev/release keep `curatarr.auth` (release sets `Cookie__Name: curatarr.auth` explicitly).
+The merged sandbox sets `Cookie__Name=curatarr.sandbox.auth` and test-only
+`Testing__InviteSink=1`; unlike the split sandbox it uses
+`Frontend__BaseUrl=${MERGED_SANDBOX_FRONTEND_BASE_URL:-http://localhost:5174}` so invite links
+point at host `:5174`. Proxy-facing slots keep `COOKIE_NAME=curatarr.auth` across cutover.
+
+New env vars: `MERGED_OUTPUT_ROOT` (combined output host path override; empty uses the per-variant
+default above) and `MERGED_SANDBOX_FRONTEND_BASE_URL` (merged sandbox frontend base URL, default
+`http://localhost:5174`). Slot output mode uses the existing `OUTPUT_MOUNT_MODE`; the edge proxy's
+`/mockups` upstream is `MOCKUPS_UPSTREAM` in `configs/edge.env.example` (default
+`127.0.0.1:5173`).
+
+Selection is opt-in via `./scripts/promote.sh --merged`, `./scripts/d4-cutover.sh --merged` and
+`./scripts/d4-rehearsal.sh --merged`. A prod/slot host-port conflict fails clearly and never
+stops or alters the split stack. See
+[`PLAN-deployment-operations-hardening.md`](PLAN-deployment-operations-hardening.md#packaging-merged-image-rollout)
+for the rollout and rollback sequence.
+
 ### Env vars (`.env.example`)
 | Var | Default | Purpose |
 |-----|---------|---------|

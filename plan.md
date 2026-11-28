@@ -82,7 +82,7 @@ Match wiring consumes the finished chain.
 - [x] Add explicit merged selection to `scripts/d4-cutover.sh` and `scripts/d4-rehearsal.sh` with unchanged public ports, cookies, volumes, and verification semantics [sprint:packaging]
 - [x] Snapshot the live active slot at flip time and reseed the standby from it so writes made after `snapshot` survive the cutover — see [PLAN-d4-flip-snapshot.md](.project_documents/PLAN-d4-flip-snapshot.md) [sprint:packaging]
 - [x] Parameterize `/mockups` upstream in `configs/Caddyfile.template`, `scripts/edge.sh`, and `configs/edge.env.example` without changing public routes [sprint:packaging]
-- [ ] Update deployment, README, technical, environment, and rollout docs with merged opt-in commands, rollback steps, and sandbox evidence in `.project_documents/PROGRESS.md` [sprint:packaging]
+- [x] Update deployment, README, technical, environment, and rollout docs with merged opt-in commands, rollback steps, and sandbox evidence in `.project_documents/PROGRESS.md` [sprint:packaging]
 - [x] (validation: Sprint) [Sprint] Validation [sprint:packaging]
 
 ## Sprint: scale and security — sprint:scale

@@ -270,6 +270,71 @@ D4 additionally requires a full cutover rehearsal on sandbox-like scratch resour
 
 Do not mark ROADMAP items done until after verification and promotion. Documentation-only closeouts (like Group C) are the exception and should say so explicitly.
 
+### Packaging (merged image) rollout
+
+The merged single-container image is **opt-in** (`--merged`); the split two-container stack and all
+of its documented rollout steps above stay the default and unchanged. Merged dev publishes host
+`:5173`, merged sandbox `:5174`, and merged slots publish only `WEB_LOCAL_PORT` (blue `15173`,
+green `15273`) with no API port. Sandbox-first verification is mandatory before any operator-approved
+production action; this rollout performs no automatic prod cutover.
+
+Sandbox first:
+
+```bash
+./scripts/promote.sh --merged --sandbox-only
+BASE=http://localhost:5174 WIZARD_ONLY=1 ./test-api.sh
+```
+
+Manual, operator-approved production promotion after sandbox/manual checks:
+
+```bash
+./scripts/promote.sh --merged --prod-only
+```
+
+`--merged` combines with the same modes as split (`full`, `--sandbox-only`, `--prod-only`, `--seed`,
+`--status`, `--deploy-standby`, `--smoke-standby`, `--flip --confirm-cutover`,
+`--rollback --confirm-cutover`). A prod/slot host-port conflict fails clearly and leaves the split
+stack untouched.
+
+Slot rollout: rehearse on scratch resources, then run the production cutover sequence only in an
+approved maintenance window with explicit operator go/no-go.
+
+```bash
+./scripts/d4-rehearsal.sh --merged up     # scratch :15100/:15173, :15200/:15273, http://localhost:51573
+./scripts/d4-rehearsal.sh --merged status
+./scripts/d4-rehearsal.sh --merged down
+
+./scripts/d4-cutover.sh --merged prepare
+./scripts/d4-cutover.sh --merged snapshot
+./scripts/d4-cutover.sh --merged up
+./scripts/d4-cutover.sh --merged route
+./scripts/d4-cutover.sh --merged verify
+./scripts/d4-cutover.sh --merged flip
+./scripts/d4-cutover.sh --merged finish
+```
+
+`./scripts/d4-cutover.sh --merged status` reports active/standby without changing routing;
+`./scripts/d4-cutover.sh --merged abort` is only for use before an approved flip.
+
+Rollback:
+
+```bash
+# Split fallback: stop the opt-in merged dev/release stack and restore the default split stack.
+docker compose -f docker-compose.merged.yml down
+docker compose up -d
+#   or, for an already-verified split image set:
+./scripts/promote.sh --prod-only      # without --merged
+
+# D4 slot rollback after a flip (explicit consent required):
+./scripts/promote.sh --rollback --confirm-cutover
+#   add --merged when the merged slot stack is the active one:
+./scripts/promote.sh --merged --rollback --confirm-cutover
+```
+
+Production promotion and routing changes stay manual and operator-approved. See
+[`PROGRESS.md`](PROGRESS.md#packaging-docs-update--2026-11-28) for sandbox evidence recorded for
+this package; no prod cutover was performed for the documentation task.
+
 ## Decisions recorded
 
 1. **D0 — publish source to GitHub** was added and is COMPLETE; D1, D2, D3, and the V1 release bundle are also done, and the next step is D4.

@@ -49,6 +49,39 @@ BASE=http://localhost:5001 ./test-schedules.sh
 `/api/bootstrapped`, smoke-checks, and runs `WIZARD_ONLY=1 ./test-api.sh`. `--seed` reseeds the
 sandbox DB from prod first. `scripts/sandbox-seed.sh [--null-ratings N] [--no-salvage]` resets data.
 
+### Merged (opt-in) verification commands
+
+The merged single-container stack is opt-in; the split commands above remain the default. Host
+`:5174` is shared with the split sandbox web container, so stop the split sandbox before starting
+the merged sandbox. The merged sandbox serves API + SPA on one port and sets the
+`curatarr.sandbox.auth` cookie.
+
+```bash
+# Compose validation (no daemon state changes)
+docker compose -f docker-compose.merged.yml config --quiet
+docker compose -f docker-compose.merged.sandbox.yml config --quiet
+docker compose -f docker-compose.merged.release.yml config --quiet
+docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-blue.env.example config --quiet
+docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-green.env.example config --quiet
+
+# Sandbox-first gate on merged :5174
+docker compose -f docker-compose.sandbox.yml down
+./scripts/promote.sh --merged --sandbox-only
+BASE=http://localhost:5174 WIZARD_ONLY=1 ./test-api.sh
+
+# Slot rehearsal (scratch :15100/:15173, :15200/:15273, public http://localhost:51573)
+./scripts/d4-rehearsal.sh --merged up
+./scripts/d4-rehearsal.sh --merged status
+./scripts/d4-rehearsal.sh --merged down
+```
+
+`./scripts/promote.sh --help`, `./scripts/d4-cutover.sh --help`, and
+`./scripts/d4-rehearsal.sh --help` all list `--merged`. Production promotion
+(`./scripts/promote.sh --merged --prod-only`) and D4 flip/rollback are separate operator-approved
+actions, never test steps; see
+[`PLAN-deployment-operations-hardening.md`](PLAN-deployment-operations-hardening.md#packaging-merged-image-rollout)
+and the evidence in [`PROGRESS.md`](PROGRESS.md#packaging-docs-update--2026-11-28).
+
 Frontend bundle check without a browser:
 
 ```bash

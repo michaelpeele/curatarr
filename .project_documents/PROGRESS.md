@@ -2817,3 +2817,89 @@ verification, prod checks, slot checks, and split default unchanged.
 - No browser/UI visual verification.
 - Pre-existing dirty files remain unstaged. Only `scripts/promote.sh`, this
   record, and the `plan.md` marker are in the commit.
+
+## Packaging docs update — 2026-11-28
+
+Task: `plan.md` "Update deployment, README, technical, environment, and rollout docs with merged
+opt-in commands, rollback steps, and sandbox evidence in `.project_documents/PROGRESS.md`"
+([sprint:packaging]). Documentation only: no application/source change and no prod cutover. The
+split two-container stack stays the default; every merged path is labelled opt-in.
+
+### Doc changes
+
+- `README.md`: added a short "Merged (opt-in) single-container" note under Quick Start/Released
+  install with `docker compose -f docker-compose.merged.yml up -d --build` (dev) and
+  `docker compose -f docker-compose.merged.release.yml up -d` (release, image
+  `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}`), plus the split-default statement.
+  Added configuration rows for `MERGED_OUTPUT_ROOT`, `MERGED_SANDBOX_FRONTEND_BASE_URL`, and
+  `OUTPUT_MOUNT_MODE`. Added the merged image row
+  (`docker pull ghcr.io/michaelpeele/curatarr:latest`) and noted `publish-images.yml` publishes it
+  with split tag parity.
+- `.project_documents/TECHNICAL.md`: added "Merged (opt-in) compose variants" under Docker
+  Configuration with the four-variant table (dev `:5173`/`app-data`/local build, sandbox
+  `:5174`/`curatarr-sandbox-data`/local build, release `:5173`/external `curatarr-data`/GHCR image,
+  slot blue `15173`/green `15273`/`curatarr-${SLOT_NAME}-data`/GHCR image), combined `/output`
+  mounts, `OUTPUT_MOUNT_MODE` ro/rw slot parity, cookie notes, and the new env vars. The existing
+  split services table was left unchanged.
+- `.env.example`: documented `MERGED_OUTPUT_ROOT` (left empty so each compose default applies) and
+  `MERGED_SANDBOX_FRONTEND_BASE_URL=http://localhost:5174`, and noted that the edge `/mockups`
+  upstream is `MOCKUPS_UPSTREAM` in `configs/edge.env.example` (default `127.0.0.1:5173`).
+- `.project_documents/PLAN-deployment-operations-hardening.md`: added "Packaging (merged image)
+  rollout" with sandbox-first `./scripts/promote.sh --merged --sandbox-only`, manual
+  operator-approved `./scripts/promote.sh --merged --prod-only`, slot rehearsal via
+  `./scripts/d4-rehearsal.sh --merged`, cutover via `./scripts/d4-cutover.sh --merged`, and both
+  rollback paths (split fallback plus `--rollback --confirm-cutover`, with `--merged` added when the
+  merged slot stack is active).
+- `.project_documents/TESTING.md`: added merged config/sandbox/rehearsal commands, including
+  `BASE=http://localhost:5174 WIZARD_ONLY=1 ./test-api.sh`, the merged sandbox and slot-blue /
+  slot-green `config --quiet` lines, and the `--help` check for all three scripts.
+- `.project_documents/PROGRESS.md`: this section only (append; no earlier content rewritten).
+
+### Verification commands actually run (from repo root)
+
+- No `docker` was on `PATH` in this session. Installed a user-local Docker CLI `29.10.1` and Compose
+  plugin `v5.8.1` under `/tmp/curatarr-docker-tools` (no system package change), then ran:
+  - `docker compose -f docker-compose.merged.yml config --quiet` -> exit 0.
+  - `docker compose -f docker-compose.merged.sandbox.yml config --quiet` -> exit 0.
+  - `docker compose -f docker-compose.merged.release.yml config --quiet` -> exit 0.
+  - `docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-blue.env.example config --quiet` -> exit 0.
+  - `docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-green.env.example config --quiet` -> exit 0.
+- `./scripts/promote.sh --help` -> lists `--merged` in the "Merged single-container mode (opt-in)"
+  section alongside every split mode.
+- `./scripts/d4-cutover.sh --help` -> `Usage: scripts/d4-cutover.sh [--merged] <command>` and describes
+  prepare/snapshot/up/route/verify/flip/finish/status/abort.
+- `./scripts/d4-rehearsal.sh --help` -> `Usage: scripts/d4-rehearsal.sh [--merged] <command>` and
+  describes prepare/snapshot/up/status/down with scratch `:15100`/`:15173`, `:15200`/`:15273`, and
+  public `http://localhost:51573`.
+- Cross-check: read all four merged compose files, all three script help texts, both slot env
+  examples, `configs/edge.env.example`, and `.github/workflows/publish-images.yml`. Documented
+  ports, volumes, images, cookies, `Testing__InviteSink=1`, `MERGED_OUTPUT_ROOT`,
+  `MERGED_SANDBOX_FRONTEND_BASE_URL`, `OUTPUT_MOUNT_MODE`, and `MOCKUPS_UPSTREAM` match those files.
+- `git diff --check` -> clean (no whitespace errors).
+- `git status --porcelain` -> the pre-existing dirty source/test files remain untouched and
+  unstaged. The staged scope for this task is only the six documentation files plus the single
+  `plan.md` marker flip.
+- Tests: the exact Docker SDK command could not run here because this session has no Docker socket;
+  an isolated user-namespace daemon could pull `mcr.microsoft.com/dotnet/sdk:10.0` but could not
+  unpack its layers (needs subordinate UID/GID mapping for `etc/gshadow`). Installed .NET SDK
+  `10.0.404` via `dotnet-install.sh` under `/tmp/curatarr-dotnet`, copied the current source tree to
+  `/tmp/curatarr-testcopy` (excluding `.git`, `bin`, `obj`, `node_modules`), and ran the same project
+  test command there:
+  `dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo`
+  -> `Passed! - Failed: 0, Passed: 301, Skipped: 0, Total: 301, Duration: 3 s`. The count includes
+  the pre-existing untracked test files in the working tree; two pre-existing `CS8602` warnings in
+  `MetadataProviderTests.cs` do not fail the run. No source was changed for this documentation task.
+
+### Existing sandbox evidence (not repeated here)
+
+- "Add opt-in merged sandbox compose on host `5174` — 2026-11-28": merged image build, sandbox
+  recreate on `:5174`, `/api/bootstrapped` and bundle smoke, `BASE=http://localhost:5174
+  WIZARD_ONLY=1 ./test-api.sh` (exit 0), `curatarr.sandbox.auth` cookie, `/output` and volume checks.
+- "Merged selection in `scripts/promote.sh` (sprint:packaging)": `--merged` help/config/sandbox run,
+  slot status/deploy-check/smoke, and prod/slot conflict guards that left the split stacks unchanged.
+
+### Not performed
+
+- No browser/UI visual check (documentation-only task).
+- No merged prod deploy, D4 flip, or rollback: all are manual, operator-approved actions.
+- No prod cutover or routing change was made or implied as automatic.

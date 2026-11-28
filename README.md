@@ -44,6 +44,26 @@ At minimum, set `HOST_MEDIA_DIR`, `HOST_OUTPUT_DIR`, `HOST_VIRTUAL_LIBS_DIR`, an
 
 The source-tree install below is still the right choice for local development or custom builds.
 
+#### Merged (opt-in) single-container
+
+The split two-container stack above remains the default. An opt-in merged image serves the API and
+SPA together on container port `5173`, with one combined `/output` mount and the same `app-data`
+(or `curatarr-data`) database volume. Use it only when no other stack publishes the chosen host
+port:
+
+```bash
+# Local build from Curatarr.Api/Dockerfile.merged (host :5173, APP_NAME-data volume)
+docker compose -f docker-compose.merged.yml up -d --build
+
+# Published merged image (host :5173, external curatarr-data volume)
+docker compose -f docker-compose.merged.release.yml up -d
+```
+
+The release file pulls `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}`. Sandbox
+(`:5174`) and blue/green slot variants are documented in
+[`.project_documents/TECHNICAL.md`](.project_documents/TECHNICAL.md); promotion and rollback are in
+[`.project_documents/PLAN-deployment-operations-hardening.md`](.project_documents/PLAN-deployment-operations-hardening.md).
+
 ### Setup
 
 1. **Clone the repo:**
@@ -162,6 +182,9 @@ All configuration via `.env` file (see `.env.example` for full reference):
 | `HOST_MEDIA_DIR` | `./media` | Host path to source media (read-only mount) |
 | `HOST_OUTPUT_DIR` | `./output` | Host path for virtual library symlink trees |
 | `HOST_VIRTUAL_LIBS_DIR` | `./output/VirtualLibraries` | Host path served by nginx for generated symlink trees |
+| `MERGED_OUTPUT_ROOT` | *(empty → `HOST_OUTPUT_DIR`/sandbox default)* | Host path for the combined `/output` mount in opt-in merged stacks; merged slots use `HOST_OUTPUT_DIR` instead |
+| `MERGED_SANDBOX_FRONTEND_BASE_URL` | `http://localhost:5174` | `Frontend__BaseUrl` for the opt-in merged sandbox only (avoids the split default of `:5173`) |
+| `OUTPUT_MOUNT_MODE` | `ro` | Host output mount mode for blue/green slots; `rw` only on the active slot (merged slots included) |
 | `WEB_LOCAL_PORT` | `5173` | Host port for web UI |
 | `API_LOCAL_PORT` | `5000` | Host port for API (optional; for debugging) |
 | `TMDB_KEY` | *(empty)* | TMDB API key (optional; enables posters/metadata) |
@@ -177,6 +200,10 @@ GitHub Actions publishes multi-architecture images to GitHub Container Registry 
 |-------|--------------|
 | API | `docker pull ghcr.io/michaelpeele/curatarr-api:latest` |
 | Web | `docker pull ghcr.io/michaelpeele/curatarr-web:latest` |
+| Merged (opt-in) | `docker pull ghcr.io/michaelpeele/curatarr:latest` |
+
+The same `publish-images.yml` workflow publishes the merged image alongside the split images with
+tag parity (semantic version, `major.minor`, `sha-<short-sha>`, and `latest` on tag/release runs).
 
 Published tags include semantic versions (for example `1.2.3` and `1.2`), the commit SHA (`sha-<short-sha>`), and `latest` for tag/release runs. A manual dispatch on `main` publishes the SHA tag only; use that tag when inspecting or pulling that run. Inspect the available platforms with:
 
