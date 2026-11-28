@@ -1,5 +1,82 @@
 # Curatarr — Progress
 
+## Add opt-in merged slot compose for blue/green — 2026-11-28
+
+Task: `plan.md` "Add opt-in merged slot compose for blue/green, host ports
+`15173`/`15273`, slot data volumes, cookie guard, and `OUTPUT_MOUNT_MODE`
+parity" ([PLAN-looparr-packaging.md](PLAN-looparr-packaging.md)). Compose-only
+change; no product code touched.
+
+### What changed
+
+- `docker-compose.merged.slot.yml` (new): opt-in single-service merged slot.
+  `name: curatarr-${SLOT_NAME:?SLOT_NAME is required}`; one service `merged`
+  with `container_name: curatarr-${SLOT_NAME:?SLOT_NAME is required}-merged`,
+  `restart: unless-stopped`, image
+  `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}`. Publishes
+  only `"${WEB_LOCAL_PORT:?WEB_LOCAL_PORT is required}:5173"` (no API port).
+  `Cookie__Name: ${COOKIE_NAME:-curatarr.auth}` with cutover comment; TMDB/SMTP
+  defaults match `docker-compose.slot.yml`; `MEDIA_ROOT=/media`,
+  `OUTPUT_ROOT=/output`, `Frontend__BaseUrl ${FRONTEND_BASE_URL:-http://localhost:5173}`.
+  Volumes: media `/media:ro` and `/Volumes/data:ro`; output
+  `${HOST_OUTPUT_DIR:?HOST_OUTPUT_DIR is required}:/output:${OUTPUT_MOUNT_MODE:-ro}`;
+  per-slot `slot-data:/app/data`; slot-parity guard
+  `${HOST_VIRTUAL_LIBS_DIR:?HOST_VIRTUAL_LIBS_DIR is required}:/virtual-libraries:ro`.
+  Healthcheck `curl -fs http://localhost:5173/api/bootstrapped || exit 1`
+  (30s/10s/5/40s). Volume `slot-data` named
+  `curatarr-${SLOT_NAME:?SLOT_NAME is required}-data`, not external.
+- `configs/slot-blue.env.example`, `configs/slot-green.env.example`: note both
+  work with `docker-compose.slot.yml` and `docker-compose.merged.slot.yml`;
+  note `API_LOCAL_PORT` is unused by the merged slot (only `WEB_LOCAL_PORT` is
+  published); added `OUTPUT_MOUNT_MODE=ro` with a comment that the active slot
+  overrides it to `rw`.
+- `.env.example`: documented `COOKIE_NAME` (default `curatarr.auth`; proxy-facing
+  slots keep it across cutover) and `OUTPUT_MOUNT_MODE` (default `ro`; `rw` only
+  on the active slot); clarified `HOST_OUTPUT_DIR` mode.
+- `plan.md`: checked the task line.
+
+### Commands and results (from repo root)
+
+```
+docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-blue.env.example config --quiet
+```
+-> exit 0 (BLUE_OK).
+
+```
+docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-green.env.example config --quiet
+```
+-> exit 0 (GREEN_OK).
+
+```
+docker compose -f docker-compose.slot.yml --env-file configs/slot-blue.env.example config --quiet
+```
+-> exit 0 (SPLIT_OK); split slot unchanged and still validates.
+
+Negative (blue env copied to `/tmp/kilo`, line removed):
+
+```
+grep -v '^SLOT_NAME=' configs/slot-blue.env.example > /tmp/kilo/no-slot.env
+docker compose -f docker-compose.merged.slot.yml --env-file /tmp/kilo/no-slot.env config --quiet
+```
+-> exit 1: `required variable SLOT_NAME is missing a value: SLOT_NAME is required`.
+
+```
+grep -v '^HOST_OUTPUT_DIR=' configs/slot-blue.env.example > /tmp/kilo/no-output.env
+docker compose -f docker-compose.merged.slot.yml --env-file /tmp/kilo/no-output.env config --quiet
+```
+-> exit 1: `required variable HOST_OUTPUT_DIR is missing a value: HOST_OUTPUT_DIR is required`.
+
+Resolved blue config spot-check (`... config`): `container_name:
+curatarr-blue-merged`; `published: "15173"` -> `target: 5173`; `Cookie__Name:
+curatarr.auth`; `/media` and `/Volumes/data` from `/srv/curatarr/media`; `/output`
+from `/srv/curatarr/blue/output`; `/app/data` and `/virtual-libraries` present;
+volume `name: curatarr-blue-data`.
+
+### Not verified
+
+- No container was started (config-only validation; no runtime smoke test).
+- No prod promotion, deploy, cutover, or slot change; prod untouched.
+
 ## Extend test-api.sh with endpoint-group and role coverage — 2026-11-27
 
 Task: `plan.md` "Extend `test-api.sh` with endpoint-group and role coverage"

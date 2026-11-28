@@ -1,0 +1,63 @@
+# ─── Curatarr Merged Slot Compose (opt-in, blue/green) ─────────────────────
+# Opt-in merged single-service slot stack for blue/green deployment. The split
+# slot stack in docker-compose.slot.yml remains the default.
+#
+# Usage (validate with a slot env file, for example):
+#   docker compose -f docker-compose.merged.slot.yml --env-file configs/slot-blue.env.example config
+#
+# WARNING: host ports 15173 (blue) and 15273 (green) must not be published by
+# any other running stack. The split slot stack (docker-compose.slot.yml) and
+# the 5173 merged stacks (docker-compose.merged.yml, docker-compose.merged.release.yml)
+# must not be publishing those ports. Use this stack only when they are stopped.
+#
+# The merged image serves the SPA and API together on container port 5173, so
+# only WEB_LOCAL_PORT is published (no API port). Data lives in a per-slot
+# volume curatarr-${SLOT_NAME}-data (the external curatarr-data volume is not
+# referenced). Cookie and output-mode parity with docker-compose.slot.yml:
+# proxy-facing slots must keep COOKIE_NAME=curatarr.auth across cutover, and
+# OUTPUT_MOUNT_MODE defaults to ro and is set to rw only on the active slot.
+
+name: curatarr-${SLOT_NAME:?SLOT_NAME is required}
+
+services:
+  merged:
+    image: ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}
+    container_name: curatarr-${SLOT_NAME:?SLOT_NAME is required}-merged
+    restart: unless-stopped
+    ports:
+      - "${WEB_LOCAL_PORT:?WEB_LOCAL_PORT is required}:5173"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Proxy-facing slots must keep curatarr.auth across cutover so existing
+      # sessions survive a blue/green switch.
+      Cookie__Name: ${COOKIE_NAME:-curatarr.auth}
+      TMDB__ApiKey: ${TMDB_KEY:-}
+      Smtp__Host: ${SMTP_HOST:-}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__User: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__From: ${SMTP_FROM:-}
+      MEDIA_ROOT: /media
+      OUTPUT_ROOT: /output
+      Frontend__BaseUrl: ${FRONTEND_BASE_URL:-http://localhost:5173}
+    volumes:
+      - ${HOST_MEDIA_DIR:?HOST_MEDIA_DIR is required}:/media:ro
+      - ${HOST_MEDIA_DIR:?HOST_MEDIA_DIR is required}:/Volumes/data:ro
+      # OUTPUT_MOUNT_MODE defaults to ro; set it to rw only on the active slot,
+      # mirroring docker-compose.slot.yml.
+      - ${HOST_OUTPUT_DIR:?HOST_OUTPUT_DIR is required}:/output:${OUTPUT_MOUNT_MODE:-ro}
+      - slot-data:/app/data
+      # Slot-parity guard: config fails if HOST_VIRTUAL_LIBS_DIR is unset. The
+      # merged image serves virtual libraries from the combined /output, so this
+      # read-only mount only enforces parity with the split slot template.
+      - ${HOST_VIRTUAL_LIBS_DIR:?HOST_VIRTUAL_LIBS_DIR is required}:/virtual-libraries:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5173/api/bootstrapped || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  slot-data:
+    name: curatarr-${SLOT_NAME:?SLOT_NAME is required}-data
