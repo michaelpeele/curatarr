@@ -1,5 +1,74 @@
 # Curatarr — Progress
 
+## Extend test-api.sh with endpoint-group and role coverage — 2026-11-27
+
+Task: `plan.md` "Extend `test-api.sh` with endpoint-group and role coverage"
+([PLAN-looparr-tests.md](PLAN-looparr-tests.md#api-and-role-coverage)). Test-only
+change; no product code touched.
+
+### What changed
+
+- `test-api.sh`: added `ok`/`fail` helpers backed by a counter file (subshell-safe,
+  so the `ROLE_E2E` subshell's checks still count) and a final `PASS x / FAIL y`
+  summary before `ALL SECTIONS PASSED.`. New labelled sections after section 10:
+  - 11) Auth lifecycle (default full suite): register `auth-e2e@example.com` ->
+    login -> `/api/me` Viewer -> logout -> `/api/me` 401; deletes any leftover
+    `auth-e2e` user first and cleans up after, so reruns start clean.
+  - 12) Source roots (`SOURCE_ROOTS_E2E=1`): create -> list -> duplicate name 409
+    -> duplicate path 409 -> delete -> list no longer contains it.
+  - 13) Virtual libraries (`VIRTUAL_LIBS_E2E=1`): seed source root + item ->
+    create library -> add Curator member -> approve -> approved-item-ids includes
+    -> unapprove -> approved-item-ids reflects -> delete library. Does NOT call
+    `/api/reconcile` (it would mutate symlinks and trigger Plex).
+  - 14) Path mappings (`PATH_MAPPINGS_E2E=1`): create -> list -> delete.
+  - 15) Role gates (`ROLE_E2E=1`, same flag as 9b): Viewer 403 on create + approve;
+    Curator approves on its own library (200) and is rejected on a non-member
+    library (403); Admin bypass approves (200); restores membership/libraries.
+  - Sections 9a (invite) and 9b (global roles) were rewired to the same
+    `ok`/`fail` counting (message wording preserved); no second accept flow, no
+    token reuse, and no duplicated self-demotion/last-admin checks.
+- Fixed a pre-existing SIGPIPE race in section 3d: `echo "$SEARCH_JSON" | head -c 400`
+  aborted the run (exit 141 under `pipefail`) when TMDB returned a large payload.
+  Now uses a bash substring (same first-400-char display); the search-shape
+  assertion is unchanged.
+- `plan.md`: checked the task line.
+
+### Commands and results (sandbox only, `http://localhost:5001`)
+
+- `docker compose build api web` -> built `curatarr-api:latest` / `curatarr-web:latest`.
+- Recreated a FRESH sandbox DB (`docker compose -f docker-compose.sandbox.yml
+  down -v && up -d`) so `michael@example.com` is the first (Admin) user, then
+  waited for `/api/bootstrapped`.
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` (fresh DB) -> exit 0
+  (bootstrapped `michael@example.com` as Admin).
+- `BASE=http://localhost:5001 WIZARD_ONLY=1 ./test-api.sh` (bootstrapped DB) ->
+  exit 0, guard-only, zero writes.
+- `BASE=http://localhost:5001 INVITE_E2E=1 ROLE_E2E=1 SOURCE_ROOTS_E2E=1
+  VIRTUAL_LIBS_E2E=1 PATH_MAPPINGS_E2E=1 ./test-api.sh` -> exit 0,
+  `PASS 42 / FAIL 0`, `ALL SECTIONS PASSED.`
+- Same full command a second time (idempotency on a used sandbox) -> exit 0,
+  `PASS 42 / FAIL 0`.
+- Membership regression: `test-membership.sh` hardcodes `http://localhost:5000`
+  (prod), so it was run against the sandbox via an in-memory port substitution
+  (`sed 's|localhost:5000|localhost:5001|' test-membership.sh | bash`, no file
+  edit) -> exit 0; step 6 (Curator approve) 200, step 7 (non-member) 403.
+- `bash -n test-api.sh` -> clean.
+- Prod untouched: no prod build, promotion, or `docker compose` against prod.
+
+### Path-mapping validation gap
+
+`POST /api/path-mappings` performs no create-time duplicate or trailing-slash
+validation; normalisation lives in `PlexService.TranslatePath`. Section 14
+therefore asserts only the current create/list/delete contract. Duplicate and
+trailing-slash behaviour is not covered here (tracked separately under the
+path-mapping/SignalR task).
+
+### Not verified
+
+- No browser/UI pass (not in scope for this task).
+- `POST /api/reconcile` is intentionally not exercised by the new sections.
+- Live Plex/TVDB behaviour is out of scope.
+
 ## Sprint grid frontend validation — 2026-11-27
 
 Per-sprint test round for sprint:grid (multiselect bulk bar pin, Rules page Sync control, bug report
@@ -2239,3 +2308,13 @@ changed in this task.
   the exact SDK-container command).
 - No fresh-volume wizard click-through and no prod checks of any kind (out of
   scope for this task; the browser-validation task covers the wizard).
+
+## Verify the amd64 build and doctor profile — 2026-11-27
+
+Precondition failed, so no builds or doctor profile checks were run.
+
+- Command: `grep -R -n -E '^[[:space:]]*doctor:|profiles:' docker-compose*.yml`
+  -> exit 1, no matches.
+- Exact gap: no `doctor` service and no `doctor` profile in any
+  `docker-compose*.yml`; only `doctor/Dockerfile` exists.
+- No compose file was changed. `plan.md` marker stays `- [ ]`.
