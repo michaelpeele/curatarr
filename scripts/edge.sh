@@ -1,36 +1,62 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+# D4 host edge proxy control script.
+#
+# Runs inside the caddy:2-alpine container as /bin/sh (busybox ash) and on the
+# host. Keep this file POSIX sh: no bashisms (no BASH_SOURCE, arrays, [[ ]] or
+# ${var+x} in eval-free form), or the edge container crash-loops and the public
+# funnel target dies.
+set -eu
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 EDGE_COMPOSE="${EDGE_COMPOSE:-$ROOT_DIR/docker-compose.edge.yml}"
 ENV_FILE="${EDGE_ENV_FILE:-$ROOT_DIR/configs/edge.env}"
 
-if [[ ! -f "$ENV_FILE" && -f "$ROOT_DIR/configs/edge.env.example" ]]; then
+if [ ! -f "$ENV_FILE" ] && [ -f "$ROOT_DIR/configs/edge.env.example" ]; then
   ENV_FILE="$ROOT_DIR/configs/edge.env.example"
 fi
 
+env_key() { # env_key <line>: print the key, or nothing for comments/blank lines
+  case "$1" in
+    ''|\#*) return 0 ;;
+  esac
+  key=${1%%=*}
+  case "$key" in
+    ''|*[!A-Za-z0-9_]*) return 0 ;;
+  esac
+  printf '%s' "$key"
+}
+
+quote_value() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# Values already present in the process environment win (Compose passes the
+# --env-file values as process env), so the env file only fills in what is
+# missing. Presets are captured before sourcing and replayed afterwards.
 load_env_file() {
-  local -a preset=()
-  local line key entry
+  preset_file=$(mktemp)
   while IFS= read -r line; do
-    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
-    key="${BASH_REMATCH[1]}"
-    if [[ -v "$key" ]]; then
-      preset+=("$key=${!key}")
+    key=$(env_key "$line")
+    [ -n "$key" ] || continue
+    if eval "[ \"\${$key+x}\" = x ]"; then
+      value=$(eval "printf '%s' \"\${$key}\"")
+      printf 'export %s=%s\n' "$key" "$(quote_value "$value")" >> "$preset_file"
     fi
   done < "$ENV_FILE"
   set -a
   # shellcheck disable=SC1090
   . "$ENV_FILE"
   set +a
-  if [[ ${#preset[@]} -gt 0 ]]; then
-    for entry in "${preset[@]}"; do
-      export "${entry%%=*}"="${entry#*=}"
-    done
+  if [ -s "$preset_file" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$preset_file"
+    set +a
   fi
+  rm -f "$preset_file"
 }
 
-if [[ -f "$ENV_FILE" ]]; then
+if [ -f "$ENV_FILE" ]; then
   load_env_file
 fi
 
@@ -49,29 +75,29 @@ STANDBY_DOMAIN="${STANDBY_DOMAIN:-:5181}"
 MOCKUPS_UPSTREAM="${MOCKUPS_UPSTREAM:-127.0.0.1:5173}"
 
 require_domain() {
-  if [[ -z "$CURATARR_DOMAIN" || -z "$STANDBY_DOMAIN" ]]; then
+  if [ -z "$CURATARR_DOMAIN" ] || [ -z "$STANDBY_DOMAIN" ]; then
     echo "CURATARR_DOMAIN and STANDBY_DOMAIN must be set" >&2
     exit 1
   fi
 }
 
 require_template() {
-  if [[ ! -f "$TEMPLATE_FILE" ]]; then
+  if [ ! -f "$TEMPLATE_FILE" ]; then
     echo "Missing $TEMPLATE_FILE" >&2
     exit 1
   fi
 }
 
 require_compose_file() {
-  if [[ ! -f "$EDGE_COMPOSE" ]]; then
+  if [ ! -f "$EDGE_COMPOSE" ]; then
     echo "Missing $EDGE_COMPOSE" >&2
     exit 1
   fi
 }
 
 read_active_slot() {
-  local slot="${ACTIVE_SLOT}"
-  if [[ -f "$ACTIVE_FILE" ]]; then
+  slot="${ACTIVE_SLOT}"
+  if [ -f "$ACTIVE_FILE" ]; then
     slot="$(tr -d '[:space:]' < "$ACTIVE_FILE")"
   fi
   case "$slot" in
@@ -81,25 +107,23 @@ read_active_slot() {
 }
 
 upstream_port() {
-  local slot="$1"
-  case "$slot" in
+  case "$1" in
     blue) printf '%s' "$BLUE_WEB_PORT" ;;
     green) printf '%s' "$GREEN_WEB_PORT" ;;
-    *) echo "Invalid slot: $slot" >&2; exit 1 ;;
+    *) echo "Invalid slot: $1" >&2; exit 1 ;;
   esac
 }
 
 standby_slot() {
-  local slot="$1"
-  case "$slot" in
+  case "$1" in
     blue) printf 'green' ;;
     green) printf 'blue' ;;
-    *) echo "Invalid slot: $slot" >&2; exit 1 ;;
+    *) echo "Invalid slot: $1" >&2; exit 1 ;;
   esac
 }
 
 email_line() {
-  if [[ -n "$SMTP_FROM" ]]; then
+  if [ -n "$SMTP_FROM" ]; then
     printf 'email %s' "$SMTP_FROM"
   fi
 }
@@ -107,7 +131,6 @@ email_line() {
 render() {
   require_domain
   require_template
-  local slot standby upstream standby_upstream email
   slot="$(read_active_slot)"
   standby="$(standby_slot "$slot")"
   upstream="$(upstream_port "$slot")"
@@ -124,7 +147,6 @@ render() {
 }
 
 status() {
-  local slot standby upstream standby_upstream
   slot="$(read_active_slot)"
   standby="$(standby_slot "$slot")"
   upstream="$(upstream_port "$slot")"
@@ -138,13 +160,12 @@ status() {
 }
 
 write_active_slot() {
-  local slot="$1"
-  case "$slot" in
+  case "$1" in
     blue|green) ;;
-    *) echo "Invalid slot: $slot" >&2; exit 1 ;;
+    *) echo "Invalid slot: $1" >&2; exit 1 ;;
   esac
   mkdir -p "$STATE_DIR"
-  printf '%s' "$slot" > "$ACTIVE_FILE"
+  printf '%s' "$1" > "$ACTIVE_FILE"
 }
 
 reload() {
@@ -155,22 +176,21 @@ reload() {
 }
 
 require_confirm() {
-  if [[ "${2:-}" != "--confirm-cutover" ]]; then
+  if [ "${2:-}" != "--confirm-cutover" ]; then
     echo "Refusing to change active slot without --confirm-cutover" >&2
     exit 1
   fi
 }
 
 flip() {
-  local target="${1:-}"
+  target="${1:-}"
   require_confirm "$@"
   case "$target" in
     blue|green) ;;
     *) echo "Usage: scripts/edge.sh flip <blue|green> --confirm-cutover" >&2; exit 1 ;;
   esac
-  local current
   current="$(read_active_slot)"
-  if [[ "$current" == "$target" ]]; then
+  if [ "$current" = "$target" ]; then
     printf 'Active slot is already %s; no change.\n' "$target"
     return 0
   fi
@@ -181,10 +201,9 @@ flip() {
 }
 
 rollback() {
-  local current target
   require_confirm rollback "$@"
   current="$(read_active_slot)"
-  if [[ "$current" == "blue" ]]; then target="green"; else target="blue"; fi
+  if [ "$current" = "blue" ]; then target="green"; else target="blue"; fi
   write_active_slot "$target"
   render
   reload
