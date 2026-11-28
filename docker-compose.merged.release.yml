@@ -1,0 +1,49 @@
+# ─── Curatarr Merged Release Compose (opt-in) ──────────────────────────────
+# Opt-in single-service release stack. The split release Compose in
+# docker-compose.release.yml remains the default.
+#
+# WARNING: host port 5173 collides with split release web
+# (docker-compose.release.yml) and merged dev (docker-compose.merged.yml).
+# Use this stack only when neither of those stacks publishes 5173.
+#
+# Usage:
+#   docker compose -f docker-compose.merged.release.yml up -d
+#
+# Image: ghcr.io/michaelpeele/curatarr is published by a later CI task.
+# This file deliberately does not build from source. It reuses the existing
+# external curatarr-data volume and one combined /output mount.
+
+services:
+  curatarr:
+    image: ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}
+    restart: unless-stopped
+    ports:
+      - "${WEB_LOCAL_PORT:-5173}:5173"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Cookie__Name: curatarr.auth
+      TMDB__ApiKey: ${TMDB_KEY:-}
+      Smtp__Host: ${SMTP_HOST:-}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__User: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__From: ${SMTP_FROM:-}
+      MEDIA_ROOT: /media
+      OUTPUT_ROOT: /output
+      Frontend__BaseUrl: ${FRONTEND_BASE_URL:-http://localhost:5173}
+    volumes:
+      - curatarr-data:/app/data
+      - ${HOST_MEDIA_DIR:-./media}:/media:ro
+      - ${HOST_MEDIA_DIR:-./media}:/Volumes/data:ro
+      - ${MERGED_OUTPUT_ROOT:-${HOST_OUTPUT_DIR:-./output}}:/output:rw
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5173/api/bootstrapped || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  curatarr-data:
+    external: true
+    name: curatarr-data
