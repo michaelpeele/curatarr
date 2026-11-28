@@ -2399,3 +2399,144 @@ GREEN_ENV_FILE=state/cutover/green.env ./scripts/promote.sh --flip --confirm-cut
 
 - No prod cutover, no prod writes, no changes to the active blue slot.
 - No source, schema or migration changes; `plan.md` marker flipped for this task only.
+
+## Final validation: test-hardening sprint — 2026-11-28
+
+All commands ran from the repository root unless noted. Production was not
+promoted, deployed, cut over, or changed by this task. No D4 mode was used.
+
+### Unit gate
+
+Command from `.project_documents/TESTING.md`:
+
+```
+docker run --rm -v "$PWD":/src -w /src mcr.microsoft.com/dotnet/sdk:10.0 dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo
+```
+
+The first run failed: `Failed: 1, Passed: 254, Skipped: 0, Total: 255`.
+The failure was
+`LibraryScannerTests.ParseTitleYear_handles_canonical_and_dotted_release_names`
+with expected year `1994` and actual year `1993` for
+`Groundhog.Day.1993.2160p.UHD.BluRay.X265-IAMABLE`. The parser returns `1993`,
+and the sibling scan test for the same folder also expects `1993`. The expected
+value in the untracked test file `Curatarr.Tests/LibraryScannerTests.cs` was
+wrong. It was corrected from `1994` to `1993`; the assertion was not weakened or
+removed. That test file remains unstaged.
+
+The re-run passed: `Failed: 0, Passed: 255, Skipped: 0, Total: 255`.
+The documented `228/228` baseline predates this sprint; the current suite has
+255 tests. Two existing `CS8602` warnings remain in the untracked
+`Curatarr.Tests/MetadataProviderTests.cs` at lines 270 and 294.
+
+### Sandbox gate
+
+`./scripts/promote.sh --sandbox-only` passed. It built `curatarr-api:latest` and
+`curatarr-web:latest`, recreated the sandbox on ports 5001 and 5174, reported
+`sandbox smoke: OK`, and passed the wizard-only guard with a 400 response for a
+second bootstrap. The script stopped at the sandbox for manual web/UI
+verification and did not promote production.
+
+Full sandbox suites:
+
+- `BASE=http://localhost:5001 ./test-api.sh` -> `PASS 5 / FAIL 0`,
+  `ALL SECTIONS PASSED.`
+- `BASE=http://localhost:5001 ./test-membership.sh` initially failed with
+  `Permission denied` because the script mode was `100644`. A rerun with `bash`
+  exposed a second defect: line 8 hard-coded `http://localhost:5000` and ignored
+  `BASE`, so the script targeted production. Its step 6 returned 404 and step 7
+  returned 403, where 200 and 403 were expected. A read-only inspection of a
+  copied production database found no `Kids Movies` library, no `Test Root`
+  source root, and no new membership rows; only the three pre-existing `Owner`
+  rows were present. No direct production database recovery was performed.
+  `test-membership.sh` was fixed: mode `100755`, sandbox default
+  `BASE="${BASE:-http://localhost:5001}"`, sandbox-only header, and an
+  unconditional guard that exits 2 for port 5000. Assertions were unchanged.
+  The re-run `BASE=http://localhost:5001 ./test-membership.sh` exited 0: step 6
+  returned 200 and step 7 returned 403, so `2/2` HTTP expectations passed. This
+  script has no built-in counter.
+- `BASE=http://localhost:5001 ./test-scan-pipeline.sh` -> `PASS 7 / FAIL 0`,
+  `ALL SECTIONS PASSED.` The scan reported
+  `{"scanned":15638,"created":2,"updated":15636,"stopped":false}`. The stale
+  target check was recorded as observed behaviour, not a failure.
+- `BASE=http://localhost:5001 ./test-schedules.sh` -> `27 passed, 0 failed`.
+
+### Served bundle
+
+Command:
+
+```
+curl -fsS "http://localhost:5174/?v=$(date +%s)" | grep -o 'assets/index-[^"]*'
+```
+
+Result: `assets/index-DnkJJPwv.js` and `assets/index-fENfh4zq.css`.
+
+### Browser records
+
+The sprint browser records exist in `.project_documents/PENDING_TESTS.md`:
+
+- Lines 28-37 record the first-boot wizard click-through as PASSED on
+  2026-11-27 using Playwright 1.65.1 and system Chromium headless. The run
+  created `e2eadmin`, chose Show, used `/media/tvshows` and `/media` -> `/media`,
+  created TV Library at `/output/VirtualLibraries/TV`, confirmed `/api/me` roles
+  `["Admin"]`, and confirmed a second bootstrap returns 400. Drivers and
+  screenshots are under `.looparr/browser-val/`.
+- Lines 66-87 record folder-level symlink cards as PASSED on 2026-11-27:
+  15,636 items, 190 show groups, one card per show, Mark/Unmark aria-label
+  transitions, and `TV/3 Body Problem -> /media/tvshows1/3 Body Problem`. Movies
+  were verified as per-file symlinks. Drivers and screenshots are under
+  `.looparr/browser-val/`. That run required
+  `sudo chown 1654:1654 /tmp/curatarr-sandbox/output`.
+
+Neither browser check was re-run in this validation. No live manual Chrome
+session was performed here; this gate only confirmed the completed records and
+did not claim a fresh browser result.
+
+### amd64 build
+
+Both builds were attempted from the repository root with no push and
+`--output=type=cacheonly`. The default buildx driver on this aarch64 host could
+not execute amd64 build steps, so both builds failed with `exec format error`.
+No Docker warnings were recorded before the failures. Dockerfiles were not
+changed.
+
+- API command:
+  `docker buildx build --platform linux/amd64 --output=type=cacheonly --progress=plain -f ./Curatarr.Api/Dockerfile .`
+  Result: exit 1 after 13 s at `Dockerfile:49`, `RUN apt-get update && apt-get
+  install -y --no-install-recommends wget curl ...`, with
+  `4.062 exec /bin/sh: exec format error` and `exit code: 255`.
+- Web command:
+  `docker buildx build --platform linux/amd64 --output=type=cacheonly --progress=plain -f ./Curatarr.Web/Dockerfile .`
+  Result: exit 1 after 6 s at `Dockerfile:24`, `RUN npm ci`, with
+  `0.292 exec /bin/sh: exec format error` and `exit code: 255`.
+
+### Doctor profile
+
+Precondition rechecked:
+
+```
+grep -R -n -E '^[[:space:]]*doctor:|profiles:' docker-compose*.yml; echo "GREP_EXIT=$?"
+```
+
+Result: `GREP_EXIT=1`, no matches. No `doctor` service and no `doctor` profile
+exist in any compose file; only `doctor/Dockerfile` exists. This matches the
+existing gap recorded in `Verify the amd64 build and doctor profile —
+2026-11-27`. No compose file was changed, so the doctor profile was not run.
+
+### Not verified
+
+- No optional SignalR scan E2E run:
+  `BASE=http://localhost:5001 SCAN_SIGNALR_E2E=1 ./test-signalr-scan.sh` was not
+  executed.
+- Environment-gated sections of `test-api.sh` were not run because their flags
+  were not set: `INVITE_E2E`, `ROLE_E2E`, `SOURCE_ROOTS_E2E`,
+  `VIRTUAL_LIBS_E2E`, and `PATH_MAPPINGS_E2E`.
+- No frontend test runner exists; web verification here is the served bundle
+  hash plus the earlier browser records cited above.
+- amd64 images were not built successfully. No doctor service or profile was
+  run. No production promotion, deploy, cutover, active-slot change, or D4 mode
+  was performed.
+- Pre-existing dirty engine, web, test, and `test-api.sh` files remain unstaged.
+  The validated `test-membership.sh` fix also remains unstaged: that file
+  contains hardcoded test passwords in its login fixtures, so credential
+  screening skipped it. Only this record and this task's `plan.md` marker are
+  part of the validation commit.

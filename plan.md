@@ -66,7 +66,7 @@ Match wiring consumes the finished chain.
 - [x] Cover path mapping and SignalR scan progress — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#path-mapping-and-signalr-progress) [sprint:tests]
 - [x] Complete wizard and folder-symlink browser validation — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#browser-validation) [sprint:tests]
 - [x] Verify the amd64 build and doctor profile — see [PLAN-looparr-tests.md](.project_documents/PLAN-looparr-tests.md#amd64-and-doctor) [sprint:tests]
-- [ ] (validation: Sprint) [Sprint] Validation [sprint:tests]
+- [x] (validation: Sprint) [Sprint] Validation [sprint:tests]
 
 ## Sprint: packaging — sprint:packaging
 
