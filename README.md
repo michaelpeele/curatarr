@@ -33,12 +33,12 @@ If you just want to run the published V1 images, you do not need to clone this r
 
 ```bash
 mkdir curatarr && cd curatarr
-curl -O https://raw.githubusercontent.com/michaelpeele/curatarr/v1.0.0/docker-compose.release.yml
+curl -O https://raw.githubusercontent.com/michaelpeele/curatarr/v1.1.0/docker-compose.release.yml
 cp /path/to/your/.env .env   # or create one using the variables below
 docker compose -f docker-compose.release.yml up -d
 ```
 
-The release file pulls `ghcr.io/michaelpeele/curatarr-api:1.0.0` and `ghcr.io/michaelpeele/curatarr-web:1.0.0`. Set `CURATARR_RELEASE_TAG` to choose another published tag such as `1.0`, `latest`, or `sha-<short-sha>`. API and web remain two containers; the web container proxies `/api/` and `/hubs/` to the service named `curatarr-api`.
+The release file pulls `ghcr.io/michaelpeele/curatarr-api:1.1.0` and `ghcr.io/michaelpeele/curatarr-web:1.1.0`. Set `CURATARR_RELEASE_TAG` to choose another published tag such as `1.1`, `latest`, or `sha-<short-sha>`. API and web remain two containers; the web container proxies `/api/` and `/hubs/` to the service named `curatarr-api`.
 
 At minimum, set `HOST_MEDIA_DIR`, `HOST_OUTPUT_DIR`, `HOST_VIRTUAL_LIBS_DIR`, and `FRONTEND_BASE_URL` in `.env`. `TMDB_KEY` and SMTP variables are optional. The API database is stored in the `curatarr-data` named volume.
 
@@ -59,7 +59,7 @@ docker compose -f docker-compose.merged.yml up -d --build
 docker compose -f docker-compose.merged.release.yml up -d
 ```
 
-The release file pulls `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}`. Sandbox
+The release file pulls `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.1.0}`. Sandbox
 (`:5174`) and blue/green slot variants are documented in
 [`.project_documents/TECHNICAL.md`](.project_documents/TECHNICAL.md); promotion and rollback are in
 [`.project_documents/PLAN-deployment-operations-hardening.md`](.project_documents/PLAN-deployment-operations-hardening.md).
@@ -178,7 +178,7 @@ All configuration via `.env` file (see `.env.example` for full reference):
 | `APP_NAME` | `curatarr` | Container/volume name prefix |
 | `APP_NAME_PASCAL` | `Curatarr` | Source folder prefix used by Dockerfiles |
 | `CURATARR_VERSION` | `latest` | Tag applied to locally built API/web images |
-| `CURATARR_RELEASE_TAG` | `1.0.0` | Tag used by `docker-compose.release.yml` for published GHCR images |
+| `CURATARR_RELEASE_TAG` | `1.1.0` | Tag used by `docker-compose.release.yml` for published GHCR images |
 | `HOST_MEDIA_DIR` | `./media` | Host path to source media (read-only mount) |
 | `HOST_OUTPUT_DIR` | `./output` | Host path for virtual library symlink trees |
 | `HOST_VIRTUAL_LIBS_DIR` | `./output/VirtualLibraries` | Host path served by nginx for generated symlink trees |

@@ -21,7 +21,7 @@ name: curatarr-${SLOT_NAME:?SLOT_NAME is required}
 
 services:
   merged:
-    image: ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}
+    image: ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.1.0}
     container_name: curatarr-${SLOT_NAME:?SLOT_NAME is required}-merged
     restart: unless-stopped
     ports:

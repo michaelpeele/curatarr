@@ -11,7 +11,7 @@ name: curatarr-${SLOT_NAME:?SLOT_NAME is required}
 
 services:
   api:
-    image: ghcr.io/michaelpeele/curatarr-api:${CURATARR_RELEASE_TAG:-1.0.0}
+    image: ghcr.io/michaelpeele/curatarr-api:${CURATARR_RELEASE_TAG:-1.1.0}
     container_name: curatarr-${SLOT_NAME:?SLOT_NAME is required}-api
     restart: unless-stopped
     environment:
@@ -47,7 +47,7 @@ services:
       start_period: 40s
 
   web:
-    image: ghcr.io/michaelpeele/curatarr-web:${CURATARR_RELEASE_TAG:-1.0.0}
+    image: ghcr.io/michaelpeele/curatarr-web:${CURATARR_RELEASE_TAG:-1.1.0}
     container_name: curatarr-${SLOT_NAME:?SLOT_NAME is required}-web
     restart: unless-stopped
     depends_on:

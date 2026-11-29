@@ -15,7 +15,7 @@
 
 services:
   curatarr:
-    image: ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}
+    image: ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.1.0}
     restart: unless-stopped
     ports:
       - "${WEB_LOCAL_PORT:-5173}:5173"

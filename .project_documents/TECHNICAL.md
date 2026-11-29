@@ -203,8 +203,8 @@ API and SPA in one `merged` service on container port `5173`; only the host port
 |---------|--------------|-----------|-------------|-------|
 | Dev | `docker-compose.merged.yml` | `${WEB_LOCAL_PORT:-5173}` (5173) | `app-data` (name `${APP_NAME}-data`) | local build `curatarr:${CURATARR_VERSION:-latest}` from `Curatarr.Api/Dockerfile.merged` |
 | Sandbox | `docker-compose.merged.sandbox.yml` | `5174:5173` | `sandbox-data` (name `curatarr-sandbox-data`) | same local build |
-| Release | `docker-compose.merged.release.yml` | `${WEB_LOCAL_PORT:-5173}` (5173) | external `curatarr-data` | `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}` |
-| Slot (blue/green) | `docker-compose.merged.slot.yml` | blue `15173:5173` / green `15273:5173` (`WEB_LOCAL_PORT`) | `slot-data` (name `curatarr-${SLOT_NAME}-data`) | `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.0.0}` |
+| Release | `docker-compose.merged.release.yml` | `${WEB_LOCAL_PORT:-5173}` (5173) | external `curatarr-data` | `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.1.0}` |
+| Slot (blue/green) | `docker-compose.merged.slot.yml` | blue `15173:5173` / green `15273:5173` (`WEB_LOCAL_PORT`) | `slot-data` (name `curatarr-${SLOT_NAME}-data`) | `ghcr.io/michaelpeele/curatarr:${CURATARR_RELEASE_TAG:-1.1.0}` |
 
 All merged variants mount one combined `/output` instead of the split API output plus web virtual
 libraries mount. Dev/release use

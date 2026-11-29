@@ -1,6 +1,6 @@
 services:
   curatarr-api:
-    image: ghcr.io/michaelpeele/curatarr-api:${CURATARR_RELEASE_TAG:-1.0.0}
+    image: ghcr.io/michaelpeele/curatarr-api:${CURATARR_RELEASE_TAG:-1.1.0}
     restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -28,7 +28,7 @@ services:
       start_period: 40s
 
   curatarr-web:
-    image: ghcr.io/michaelpeele/curatarr-web:${CURATARR_RELEASE_TAG:-1.0.0}
+    image: ghcr.io/michaelpeele/curatarr-web:${CURATARR_RELEASE_TAG:-1.1.0}
     restart: unless-stopped
     depends_on:
       curatarr-api:
