@@ -357,6 +357,66 @@ public class LibraryRuleTests
     }
 
     [Fact]
+    public async Task Draft_preview_evaluates_unsaved_clauses_and_writes_nothing()
+    {
+        using var connection = OpenDatabase(out var db);
+        var library = Seed(db);
+
+        var preview = await RuleApplication.PreviewDraftAsync(db, library.Id,
+            [new RuleDraft("genre", "in", "10751", "approve"),
+             new RuleDraft("rating", "equals", "G", "approve")], "and");
+
+        Assert.Equal(1, preview.ToApprove);
+        Assert.Contains("Family Fun", preview.Samples);
+        // A preview of a rule that was never saved must leave no trace.
+        Assert.Empty(db.LibraryRules);
+        Assert.Empty(db.VirtualLibraryItems);
+        Assert.Empty(db.LibraryRuleRuns);
+
+        var any = await RuleApplication.PreviewDraftAsync(db, library.Id,
+            [new RuleDraft("genre", "in", "10751", "approve"),
+             new RuleDraft("genre", "in", "27", "approve")], "or");
+        Assert.Equal(2, any.Matched);
+    }
+
+    [Fact]
+    public async Task Sweep_covers_existing_and_newly_scanned_items_without_repeating_audits()
+    {
+        using var connection = OpenDatabase(out var db);
+        var library = Seed(db);
+        db.LibraryRules.Add(new LibraryRule
+        {
+            Id = "r1", VirtualLibraryId = library.Id, Field = "genre", Operator = "in",
+            Value = "10751", Action = "approve", Priority = 0, Enabled = true, Combinator = "and",
+        });
+        db.SaveChanges();
+
+        var first = await RuleApplication.ApplyAllEnabledAsync(db);
+        Assert.Equal(1, first.Applied);
+        Assert.Equal(0, first.Failed);
+        Assert.Single(db.VirtualLibraryItems.Where(v => v.SetByRule));
+
+        // An item discovered by a later scan is covered by the next sweep.
+        db.SourceItems.Add(new SourceItem
+        {
+            Id = "m4", SourceRootId = "root1", MediaType = MediaKind.Movie,
+            RelativePath = "New (2020).mkv", Title = "New", Year = 2020, GenreIds = "10751",
+        });
+        db.SaveChanges();
+
+        var second = await RuleApplication.ApplyAllEnabledAsync(db);
+        Assert.Equal(1, second.Applied);
+        Assert.Equal(2, db.VirtualLibraryItems.Count(v => v.SetByRule));
+        Assert.Contains(db.VirtualLibraryItems, v => v.SourceItemId == "m4");
+
+        // Nothing left to write on a third pass: no duplicate rows, no audit noise.
+        var third = await RuleApplication.ApplyAllEnabledAsync(db);
+        Assert.Equal(0, third.Applied);
+        Assert.Equal(2, db.LibraryRuleRuns.Count());
+        Assert.Equal(2, db.VirtualLibraryItems.Count(v => v.SetByRule));
+    }
+
+    [Fact]
     public void Migration_applies_cleanly_to_throwaway_sqlite()
     {
         using var connection = new SqliteConnection("DataSource=:memory:");

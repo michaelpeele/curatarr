@@ -204,6 +204,8 @@ public static class LibraryRuleEndpoints
         }).RequireAuthorization();
 
         // Dry run: identical evaluation path to Apply, but no writes and no audit row.
+        // A body with Clauses previews an unsaved draft (the builder's Preview
+        // button); otherwise the library's saved rules are previewed.
         app.MapPost("/api/virtual-libraries/{libraryId}/rules/preview", async (
             string libraryId, [Microsoft.AspNetCore.Mvc.FromBody] LibraryRuleRunRequest req, ClaimsPrincipal principal,
             UserManager<ApplicationUser> userManager, CuratarrDbContext db) =>
@@ -213,6 +215,16 @@ public static class LibraryRuleEndpoints
 
             try
             {
+                if (req?.Clauses is { Length: > 0 })
+                {
+                    var drafts = req.Clauses
+                        .Select(c => new RuleDraft(c.Field, c.Operator, c.Value, req.Action,
+                            Priority: 0, Enabled: true, GroupId: null, Combinator: req.Combinator))
+                        .ToList();
+                    return Results.Ok(await RuleApplication.PreviewDraftAsync(
+                        db, libraryId, drafts, req.Combinator));
+                }
+
                 return Results.Ok(await RuleApplication.PreviewAsync(db, libraryId, req?.RuleIds));
             }
             catch (ArgumentException ex)
@@ -285,7 +297,12 @@ public sealed record LibraryRuleSettingsRequest(
 
 public sealed record DeleteLibraryRuleRequest(string? Id = null, string? GroupId = null);
 
-public sealed record LibraryRuleRunRequest(string[]? RuleIds = null);
+/// <summary>
+/// Optional RuleIds narrow a saved-rule run; Clauses preview an unsaved draft.
+/// </summary>
+public sealed record LibraryRuleRunRequest(
+    string[]? RuleIds = null, RuleClauseRequest[]? Clauses = null,
+    string? Combinator = null, string? Action = "approve");
 
 public sealed record LibraryRuleDto(
     string Id, string Field, string Operator, string Value, string Action,

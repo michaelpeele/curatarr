@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, MembershipRole, VirtualLibrary } from "../api/client";
 import { useToast } from "../context/ToastContext";
+import { clearRuleDraft, readRuleDraft, type StoredRuleDraft } from "../lib/ruleDraft";
 import { LibraryRulesPanel } from "./LibraryRulesPanel";
 
 type LibraryWithRole = VirtualLibrary & { myRole?: MembershipRole };
@@ -37,10 +38,17 @@ export function RulesPage({
     try { return localStorage.getItem(RULES_LIBRARY_KEY); } catch { return null; }
   });
   const [error, setError] = useState<string | null>(null);
+  // Grid "Save as rule" handoff: staged into the builder, never auto-saved.
+  const [prefill, setPrefill] = useState<StoredRuleDraft | null>(() => readRuleDraft());
 
   useEffect(() => {
     try { if (selectedId) localStorage.setItem(RULES_LIBRARY_KEY, selectedId); } catch { /* storage disabled */ }
   }, [selectedId]);
+
+  // Open the library the filters came from, so the draft lands in the right rules.
+  useEffect(() => {
+    if (prefill?.libraryId) setSelectedId(prefill.libraryId);
+  }, [prefill]);
 
   useEffect(() => {
     const load = isAdmin ? api.listAllLibraries() : api.listMyLibraries();
@@ -140,6 +148,8 @@ export function RulesPage({
                 libraryId={selected.id}
                 mediaType={selected.mediaType}
                 canEdit={canEdit}
+                prefill={prefill && selected.id === prefill.libraryId ? prefill : null}
+                onPrefillConsumed={() => { clearRuleDraft(); setPrefill(null); }}
               />
             </>
           )}

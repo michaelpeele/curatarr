@@ -11,6 +11,7 @@ import {
 } from "../api/client";
 import { DetailModal } from "./DetailModal";
 import { useToast } from "../context/ToastContext";
+import { ruleDraftFromGridFilters, saveRuleDraft } from "../lib/ruleDraft";
 import {
   buildShowGroups,
   representativeId,
@@ -1320,11 +1321,53 @@ function MatchModal({
   );
 }
 
+const GRID_FILTERS_KEY = "curatarr.grid-filters";
+
+/** Filters remembered per library, so a refresh returns to the same view. */
+interface StoredGridFilters {
+  view: ViewFilter;
+  genre: number | null;
+  rating: string | null;
+  studio: string | null;
+  network: string | null;
+  letter: string | null;
+  q: string;
+}
+
+function gridFiltersKey(libraryId: string | null): string {
+  return libraryId ?? "all";
+}
+
+function readStoredGridFilters(libraryId: string | null): StoredGridFilters | null {
+  try {
+    const raw = localStorage.getItem(GRID_FILTERS_KEY);
+    if (!raw) return null;
+    const all = JSON.parse(raw) as Record<string, StoredGridFilters>;
+    return all[gridFiltersKey(libraryId)] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredGridFilters(libraryId: string | null, filters: StoredGridFilters): void {
+  try {
+    const raw = localStorage.getItem(GRID_FILTERS_KEY);
+    const all = raw ? JSON.parse(raw) as Record<string, StoredGridFilters> : {};
+    all[gridFiltersKey(libraryId)] = filters;
+    localStorage.setItem(GRID_FILTERS_KEY, JSON.stringify(all));
+  } catch {
+    // Storage disabled or full: filters just won't persist.
+  }
+}
+
 export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, lastReconciledAt, isAdmin = false }: Props) {
+  // Restore once at mount; the effect below re-hydrates on a library switch.
+  const initialFiltersRef = useRef(readStoredGridFilters(libraryId));
   const [items, setItems] = useState<SourceItem[]>([]);
   const [approvedIds, setApprovedIds] = useState<Set<string>>(new Set());
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
-  const [viewFilter, setViewFilter] = useState<ViewFilter>("all");
+  const [viewFilter, setViewFilter] = useState<ViewFilter>(initialFiltersRef.current?.view ?? "all");
+  const [hydratedFor, setHydratedFor] = useState<string | null>(libraryId);
   const [matchTarget, setMatchTarget] = useState<MatchTarget | null>(null);
   const [hidingKey, setHidingKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1339,11 +1382,11 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const [markAction, setMarkAction] = useState<MarkBulkAction>("none");
   const [hideAction, setHideAction] = useState<HideBulkAction>("none");
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [genreFilter, setGenreFilter] = useState<number | null>(null);
-  const [ratingFilter, setRatingFilter] = useState<string | null>(null);
-  const [studioFilter, setStudioFilter] = useState<string | null>(null); // movies
-  const [networkFilter, setNetworkFilter] = useState<string | null>(null); // shows/anime
-  const [searchQuery, setSearchQuery] = useState<string>(""); // free-text search (token-AND)
+  const [genreFilter, setGenreFilter] = useState<number | null>(initialFiltersRef.current?.genre ?? null);
+  const [ratingFilter, setRatingFilter] = useState<string | null>(initialFiltersRef.current?.rating ?? null);
+  const [studioFilter, setStudioFilter] = useState<string | null>(initialFiltersRef.current?.studio ?? null); // movies
+  const [networkFilter, setNetworkFilter] = useState<string | null>(initialFiltersRef.current?.network ?? null); // shows/anime
+  const [searchQuery, setSearchQuery] = useState<string>(initialFiltersRef.current?.q ?? ""); // free-text search (token-AND)
   const [openFilter, setOpenFilter] = useState<string | null>(null); // which dropdown is open
   const [filtersHidden, setFiltersHidden] = useState(false); // toolbar starts visible on the Library tab
   const { isMobile } = useViewport();
@@ -1374,7 +1417,7 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const [loadingMore, setLoadingMore] = useState(false);
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
   const [facets, setFacets] = useState<LibraryFacets | null>(null);
-  const [letterFilter, setLetterFilter] = useState<string | null>(null);
+  const [letterFilter, setLetterFilter] = useState<string | null>(initialFiltersRef.current?.letter ?? null);
   const [letterOffsets, setLetterOffsets] = useState<Record<string, number>>({});
   const [suppressInitialPlaceholder, setSuppressInitialPlaceholder] = useState(false);
   const pendingJumpRef = useRef<string | null>(null);
@@ -1398,6 +1441,36 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
   const selectionFilterKeyRef = useRef<string | null>(null);
   const selectAllAbortRef = useRef<AbortController | null>(null);
   const selectAllSeqRef = useRef(0);
+
+  // Re-hydrate when the selected library changes. hydratedFor only moves to the
+  // new id on the following render, so the save effect cannot copy the old
+  // library's filters into the new library's slot in the meantime.
+  useEffect(() => {
+    const stored = readStoredGridFilters(libraryId);
+    setViewFilter(stored?.view === "unmatched" && !isAdmin ? "all" : stored?.view ?? "all");
+    setGenreFilter(stored?.genre ?? null);
+    setRatingFilter(stored?.rating ?? null);
+    setStudioFilter(stored?.studio ?? null);
+    setNetworkFilter(stored?.network ?? null);
+    setLetterFilter(stored?.letter ?? null);
+    setSearchQuery(stored?.q ?? "");
+    setDebouncedQuery(stored?.q ?? "");
+    setHydratedFor(libraryId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libraryId]);
+
+  useEffect(() => {
+    if (hydratedFor !== libraryId) return;
+    writeStoredGridFilters(libraryId, {
+      view: viewFilter,
+      genre: genreFilter,
+      rating: ratingFilter,
+      studio: studioFilter,
+      network: networkFilter,
+      letter: letterFilter,
+      q: searchQuery,
+    });
+  }, [hydratedFor, libraryId, viewFilter, genreFilter, ratingFilter, studioFilter, networkFilter, letterFilter, searchQuery]);
 
   const effectiveSearchQuery = debouncedQuery;
 
@@ -2642,6 +2715,25 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
     }
   }
 
+  // Hand the toolbar filters to the rule builder as an unsaved draft. Writing a
+  // rule here would be a surprise; the user reviews it on the Rules page.
+  function handleSaveFilterAsRule() {
+    const draft = ruleDraftFromGridFilters({
+      libraryId,
+      genre: genreFilter,
+      rating: ratingFilter,
+      studio: studioFilter,
+      network: networkFilter,
+    });
+    if (!draft) {
+      showToast("Set a genre, rating, studio or network filter first.", "warning");
+      return;
+    }
+    saveRuleDraft(draft);
+    showToast("Filter loaded into the rule builder as a draft — review it, then click Add rule.", "success");
+    window.location.hash = "rules";
+  }
+
   return (
     <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start", marginTop: "-1.5rem" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -2771,6 +2863,21 @@ export function PosterGrid({ libraryId, libraryMediaType, refreshKey, scanning, 
                 <span style={toolbarStatusStyle}>
                   {detailsStatus}
                 </span>
+              )}
+              {libraryId && ruleDraftFromGridFilters({
+                libraryId,
+                genre: genreFilter,
+                rating: ratingFilter,
+                studio: studioFilter,
+                network: networkFilter,
+              }) && (
+                <button
+                  onClick={handleSaveFilterAsRule}
+                  title="Open the rule builder with these filters as a draft rule (nothing is saved)"
+                  style={toolbarButtonStyle}
+                >
+                  Save as rule
+                </button>
               )}
               {anyFilterActive && (
                 <button

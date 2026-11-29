@@ -15,15 +15,106 @@ public static class RuleApplication
     public static async Task<RulePreviewDto> PreviewAsync(
         CuratarrDbContext db, string libraryId, IReadOnlyList<string>? ruleIds = null)
     {
-        var (library, specs, rows, annotations) = await LoadAsync(db, libraryId, ruleIds);
+        var (library, rows, annotations) = await LoadContextAsync(db, libraryId);
+        var specs = await LoadRulesAsync(db, libraryId, ruleIds);
         return RuleEvaluator.Evaluate(rows, specs, library.MediaType.ToString(), annotations).Preview();
+    }
+
+    /// <summary>
+    /// Dry-run of a rule that has not been saved yet (the rule builder's
+    /// Preview button). Saved rules are deliberately ignored so the result is
+    /// exactly the draft the user is looking at.
+    /// </summary>
+    public static async Task<RulePreviewDto> PreviewDraftAsync(
+        CuratarrDbContext db, string libraryId, IReadOnlyList<RuleDraft> drafts, string? combinator)
+    {
+        var (library, rows, annotations) = await LoadContextAsync(db, libraryId);
+
+        var specs = new List<RuleSpec>();
+        foreach (var draft in drafts)
+        {
+            if (!RuleEvaluator.TryPrepare(draft, out var spec, out var error))
+                throw new ArgumentException(error);
+            specs.Add(spec!);
+        }
+
+        // Ad-hoc clauses behave like one multi-part rule: same GroupId, same
+        // action/priority, combined by the builder's AND/OR choice.
+        var groupId = "draft";
+        var prepared = specs.Select(spec => new RuleSpec
+        {
+            Id = spec.Id,
+            Definition = spec.Definition,
+            Field = spec.Field,
+            Operator = spec.Operator,
+            Action = spec.Action,
+            Value = spec.Value,
+            Values = spec.Values,
+            Numbers = spec.Numbers,
+            Priority = 0,
+            Enabled = true,
+            GroupId = groupId,
+            Combinator = string.IsNullOrWhiteSpace(combinator) ? RuleFields.CombinatorAnd : combinator.Trim().ToLowerInvariant(),
+        }).ToList();
+
+        return RuleEvaluator.Evaluate(rows, prepared, library.MediaType.ToString(), annotations).Preview();
     }
 
     public static async Task<RuleApplyDto> ApplyAsync(
         CuratarrDbContext db, string libraryId, IReadOnlyList<string>? ruleIds = null)
     {
-        var (library, specs, rows, annotations) = await LoadAsync(db, libraryId, ruleIds);
+        var (library, rows, annotations) = await LoadContextAsync(db, libraryId);
+        var specs = await LoadRulesAsync(db, libraryId, ruleIds);
         var evaluation = RuleEvaluator.Evaluate(rows, specs, library.MediaType.ToString(), annotations);
+        return await PersistAsync(db, libraryId, specs, evaluation);
+    }
+
+    /// <summary>
+    /// Applies every library's enabled rules. Called after a scan so newly
+    /// discovered items are covered without a second manual Apply; existing
+    /// items are unaffected because the evaluation is idempotent (a title
+    /// already in the rule's state is counted as settled, not rewritten).
+    /// </summary>
+    public static async Task<RuleSweepResult> ApplyAllEnabledAsync(
+        CuratarrDbContext db, Action<string, Exception>? onError = null)
+    {
+        var libraryIds = await db.LibraryRules
+            .Where(r => r.Enabled)
+            .Select(r => r.VirtualLibraryId)
+            .Distinct()
+            .ToListAsync();
+
+        var applied = 0;
+        var failed = 0;
+        foreach (var libraryId in libraryIds)
+        {
+            try
+            {
+                var (library, rows, annotations) = await LoadContextAsync(db, libraryId);
+                var specs = await LoadRulesAsync(db, libraryId, null);
+                if (specs.Count == 0) continue;
+
+                var evaluation = RuleEvaluator.Evaluate(rows, specs, library.MediaType.ToString(), annotations);
+                var counts = evaluation.Counts();
+                // Keep the audit trail meaningful: no row, no work.
+                if (counts.Approved + counts.Hidden + counts.Unapproved + counts.Unhidden == 0) continue;
+
+                await PersistAsync(db, libraryId, specs, evaluation);
+                applied++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                onError?.Invoke(libraryId, ex);
+            }
+        }
+
+        return new RuleSweepResult(libraryIds.Count, applied, failed);
+    }
+
+    private static async Task<RuleApplyDto> PersistAsync(
+        CuratarrDbContext db, string libraryId, IReadOnlyList<RuleSpec> specs, RuleEvaluation evaluation)
+    {
         var counts = evaluation.Counts();
 
         foreach (var id in evaluation.Approve)
@@ -80,21 +171,25 @@ public static class RuleApplication
         return new RuleApplyDto(counts.Approved, counts.Hidden, counts.Unapproved, counts.Unhidden, log.Id);
     }
 
-    private static async Task<(VirtualLibrary Library, IReadOnlyList<RuleSpec> Specs,
-        IReadOnlyList<GridRow> Rows, RuleAnnotations Annotations)> LoadAsync(
+    private static async Task<IReadOnlyList<RuleSpec>> LoadRulesAsync(
         CuratarrDbContext db, string libraryId, IReadOnlyList<string>? ruleIds)
     {
-        var library = await db.VirtualLibraries.AsNoTracking()
-            .FirstOrDefaultAsync(l => l.Id == libraryId)
-            ?? throw new KeyNotFoundException($"Library '{libraryId}' does not exist.");
-
         var query = db.LibraryRules.Where(r => r.VirtualLibraryId == libraryId && r.Enabled);
         if (ruleIds is not null && ruleIds.Count > 0)
         {
             var ids = ruleIds.ToList();
             query = query.Where(r => ids.Contains(r.Id));
         }
-        var specs = RuleEvaluator.Prepare(await query.ToListAsync());
+        return RuleEvaluator.Prepare(await query.ToListAsync());
+    }
+
+    private static async Task<(VirtualLibrary Library,
+        IReadOnlyList<GridRow> Rows, RuleAnnotations Annotations)> LoadContextAsync(
+        CuratarrDbContext db, string libraryId)
+    {
+        var library = await db.VirtualLibraries.AsNoTracking()
+            .FirstOrDefaultAsync(l => l.Id == libraryId)
+            ?? throw new KeyNotFoundException($"Library '{libraryId}' does not exist.");
 
         // Same 18-field projection and media-type semantics as the grid, so a
         // preview matches what /api/library-entries shows for the same filter.
@@ -137,6 +232,9 @@ public static class RuleApplication
             approvals.Where(a => a.SetByRule).Select(a => a.SourceItemId).ToHashSet(StringComparer.Ordinal),
             hides.Where(h => h.SetByRule).Select(h => h.SourceItemId).ToHashSet(StringComparer.Ordinal));
 
-        return (library, specs, rows, annotations);
+        return (library, rows, annotations);
     }
 }
+
+/// <summary>Outcome of a post-scan rule sweep, for logging.</summary>
+public sealed record RuleSweepResult(int Libraries, int Applied, int Failed);

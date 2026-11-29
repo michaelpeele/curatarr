@@ -82,6 +82,9 @@ export function RuleValuePicker({
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
+  // The query whose result is on screen, so an empty list can say so instead
+  // of looking like nothing happened.
+  const [searchedQuery, setSearchedQuery] = useState("");
 
   const options: PickerOption[] = (() => {
     if (field.value === "genre") {
@@ -108,14 +111,23 @@ export function RuleValuePicker({
     if (!isSearch || query.trim().length === 0) {
       setSuggestions([]);
       setSearching(false);
+      setSearchedQuery("");
       return;
     }
     let cancelled = false;
     const timer = setTimeout(() => {
       setSearching(true);
       api.searchRuleValues(libraryId, field.value, query.trim())
-        .then((list) => { if (!cancelled) setSuggestions(list); })
-        .catch(() => { if (!cancelled) setSuggestions([]); })
+        .then((list) => {
+          if (cancelled) return;
+          setSuggestions(list);
+          setSearchedQuery(query.trim());
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setSuggestions([]);
+          setSearchedQuery(query.trim());
+        })
         .finally(() => { if (!cancelled) setSearching(false); });
     }, SEARCH_DEBOUNCE_MS);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -136,6 +148,7 @@ export function RuleValuePicker({
     onChange(allowMultiple ? [...values, value] : [value]);
     setQuery("");
     setSuggestions([]);
+    setSearchedQuery("");
   }
 
   function remove(value: string) {
@@ -187,7 +200,8 @@ export function RuleValuePicker({
             disabled={disabled}
             style={{ ...inputStyle, width: "100%" }}
           />
-          {(suggestions.length > 0 || searching) && (
+          {(suggestions.length > 0 || searching ||
+            (query.trim().length > 0 && searchedQuery === query.trim())) && (
             <div
               style={{
                 marginTop: "2px", border: "1px solid var(--border)", borderRadius: "var(--radius)",
@@ -198,6 +212,11 @@ export function RuleValuePicker({
               {searching && (
                 <p style={{ margin: 0, padding: "4px 8px", color: "var(--text-muted)", fontSize: "11px" }}>
                   Searching…
+                </p>
+              )}
+              {!searching && query.trim().length > 0 && searchedQuery === query.trim() && suggestions.length === 0 && (
+                <p style={{ margin: 0, padding: "4px 8px", color: "var(--text-muted)", fontSize: "11px" }}>
+                  No matching {field.label.toLowerCase()} in this library. Press Enter to use "{query.trim()}" anyway.
                 </p>
               )}
               {suggestions.map((suggestion) => (

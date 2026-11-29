@@ -391,6 +391,13 @@ export interface RuleSettingsInput {
   action?: RuleAction;
 }
 
+/** An unsaved rule the builder can preview without creating it. */
+export interface RuleDraftInput {
+  clauses: { field: string; operator: RuleOperator; value: string }[];
+  combinator: RuleCombinator;
+  action: RuleAction;
+}
+
 export interface RulePreview {
   toApprove: number;
   toHide: number;
@@ -896,10 +903,13 @@ export const api = {
       `/api/virtual-libraries/${libraryId}/rule-values?field=${encodeURIComponent(field)}` +
       `&q=${encodeURIComponent(q)}`
     ),
-  previewRules: (libraryId: string, ruleIds?: string[]) =>
+  /** Pass a draft to dry-run the rule builder's unsaved rule instead of saved rules. */
+  previewRules: (libraryId: string, draft?: RuleDraftInput, ruleIds?: string[]) =>
     request<RulePreview>(`/api/virtual-libraries/${libraryId}/rules/preview`, {
       method: "POST",
-      body: JSON.stringify({ ruleIds: ruleIds ?? null }),
+      body: JSON.stringify(draft
+        ? { clauses: draft.clauses, combinator: draft.combinator, action: draft.action, ruleIds: null }
+        : { ruleIds: ruleIds ?? null }),
     }),
   applyRules: (libraryId: string, ruleIds?: string[]) =>
     request<RuleApplyResult>(`/api/virtual-libraries/${libraryId}/rules/apply`, {

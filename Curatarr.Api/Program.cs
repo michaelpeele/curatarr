@@ -13,6 +13,7 @@ using Serilog.Core;
 using Serilog.Events;
 using Curatarr.Engine;
 using Curatarr.Engine.Data;
+using Curatarr.Engine.Rules;
 using Curatarr.Api;
 using Curatarr.Api.Hubs;
 // Serilog also defines ILogger; keep existing DI-injected loggers unambiguous.
@@ -1083,6 +1084,18 @@ app.MapPost("/api/scan", async (CuratarrDbContext db, LibraryScanner scanner, IH
         scannedCount = scanned.Count;
         createdCount = created;
         updatedCount = updated;
+
+        // Rules are automatic: after the catalog changes, re-run them so newly
+        // found titles are approved/hidden without the user pressing Apply.
+        // Existing rows are idempotent here -- a title already in the rule's
+        // state counts as settled and is not rewritten.
+        var sweep = await RuleApplication.ApplyAllEnabledAsync(db, (libraryId, ex) =>
+            logger.LogWarning(ex, "Post-scan rule application failed for library {LibraryId}.", libraryId));
+        if (sweep.Applied > 0)
+            logger.LogInformation(
+                "Post-scan rules applied to {Applied} of {Libraries} libraries ({Failed} failed).",
+                sweep.Applied, sweep.Libraries, sweep.Failed);
+
         return Results.Ok(new { scanned = scanned.Count, created, updated, stopped = token.IsCancellationRequested });
     }
     finally

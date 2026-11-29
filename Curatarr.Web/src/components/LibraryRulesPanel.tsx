@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   LibraryFacets,
@@ -13,6 +13,7 @@ import {
 } from "../api/client";
 import { useToast } from "../context/ToastContext";
 import { genreName } from "../lib/genres";
+import type { StoredRuleDraft } from "../lib/ruleDraft";
 import { RuleValuePicker } from "./RuleValuePicker";
 
 const inputStyle: React.CSSProperties = {
@@ -94,10 +95,15 @@ export function LibraryRulesPanel({
   libraryId,
   mediaType,
   canEdit,
+  prefill,
+  onPrefillConsumed,
 }: {
   libraryId: string;
   mediaType: MediaKind;
   canEdit: boolean;
+  /** Grid filters handed over by "Save as rule"; consumed once on mount. */
+  prefill?: StoredRuleDraft | null;
+  onPrefillConsumed?: () => void;
 }) {
   const { showToast } = useToast();
   const [fields, setFields] = useState<RuleField[]>([]);
@@ -110,6 +116,10 @@ export function LibraryRulesPanel({
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<RulePreview | null>(null);
   const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewKind, setPreviewKind] = useState<"saved" | "draft">("saved");
+  const [notice, setNotice] = useState<string | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
 
   function refresh() {
     api.listRules(libraryId).then(setRules).catch((e) => setError(e.message));
@@ -118,8 +128,18 @@ export function LibraryRulesPanel({
   useEffect(() => {
     setError(null);
     setPreview(null);
+    setPreviewKind("saved");
+    setNotice(null);
     setDraft(emptyDraft);
     setParts([]);
+    // A draft handed over from the grid arrives already staged, never saved.
+    if (prefill) {
+      setParts(prefill.parts);
+      setCombinator(prefill.combinator);
+      setAction(prefill.action);
+      setPreviewKind("draft");
+      onPrefillConsumed?.();
+    }
     api.listRuleFields().then(setFields).catch((e) => setError(e.message));
     api.listLibraryFacets({ libraryId, mediaType, view: "all" })
       .then(setFacets)
@@ -265,17 +285,57 @@ export function LibraryRulesPanel({
     }
   }
 
+  // A preview always runs the rule the user is looking at: the staged draft
+  // when there is one, otherwise the saved rules. This is why Preview stays
+  // clickable with an empty library -- it explains what is missing instead of
+  // doing nothing.
+  function stagedParts(): ClauseDraft[] {
+    return draft.field && draft.values.length > 0 ? [...parts, draft] : parts;
+  }
+
   async function handlePreview() {
     setError(null);
+    setNotice(null);
+    const staged = stagedParts();
+    if (staged.length === 0 && groups.length === 0) {
+      setNotice(
+        "Nothing to preview yet. Pick a field and value above, then Preview runs that draft — " +
+        "or click Add rule to save it for Apply."
+      );
+      return;
+    }
+
     setBusy(true);
+    setPreviewing(true);
     try {
-      setPreview(await api.previewRules(libraryId));
+      if (staged.length > 0) {
+        setPreview(await api.previewRules(libraryId, {
+          clauses: staged.map((part) => ({
+            field: part.field,
+            operator: part.operator,
+            value: part.values.join(","),
+          })),
+          combinator,
+          action,
+        }));
+        setPreviewKind("draft");
+      } else {
+        setPreview(await api.previewRules(libraryId));
+        setPreviewKind("saved");
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      setPreviewing(false);
       setBusy(false);
     }
   }
+
+  // The panel can be taller than the viewport; bring a fresh result into view.
+  useEffect(() => {
+    if (!preview) return;
+    previewRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [preview]);
 
   async function handleApply() {
     if (!confirm(
@@ -478,22 +538,27 @@ export function LibraryRulesPanel({
       <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
         <button
           onClick={handlePreview}
-          disabled={busy || groups.length === 0}
-          title={groups.length === 0 ? "Add a rule first — Preview dry-runs saved rules" : "Dry run saved rules"}
+          disabled={busy}
+          title="Dry run the rule being built, or the saved rules when there is no draft"
           style={quietButton}
         >
-          Preview
+          {previewing ? "Previewing…" : "Preview"}
         </button>
         {canEdit && <button onClick={handleApply} disabled={busy || groups.length === 0} style={buttonStyle}>Apply…</button>}
-        {groups.length === 0 && (
-          <span style={{ color: "var(--text-muted)" }}>Add a rule first — Preview dry-runs saved rules.</span>
-        )}
+        <span style={{ color: "var(--text-muted)" }}>
+          {groups.length === 0 && stagedParts().length === 0
+            ? "Preview needs a rule: build a part above and click Preview, or Add rule to save it."
+            : groups.length === 0
+              ? "Preview runs the rule being built. Add rule saves it so Apply can use it."
+              : "Preview is a dry run — nothing is changed."}
+        </span>
       </div>
 
       {preview && (
-        <div style={{ marginTop: "0.5rem", padding: "8px", border: "1px solid var(--border)", borderRadius: "var(--radius)" }}>
+        <div ref={previewRef} style={{ marginTop: "0.5rem", padding: "8px", border: "1px solid var(--border)", borderRadius: "var(--radius)" }}>
           <strong style={{ color: "var(--text-primary)" }}>
-            Dry run: {preview.toApprove} to approve, {preview.toHide} to hide
+            {previewKind === "draft" ? "Draft dry run" : "Dry run"}:{" "}
+            {preview.toApprove} to approve, {preview.toHide} to hide
           </strong>
           {preview.matched > 0 && (
             <p style={{ margin: "4px 0 0", color: "var(--text-secondary)" }}>
@@ -503,7 +568,9 @@ export function LibraryRulesPanel({
           )}
           {preview.matched === 0 && (
             <p style={{ margin: "4px 0 0", color: "var(--text-secondary)" }}>
-              No titles match this rule yet.
+              {previewKind === "draft"
+                ? "No titles in this library match this draft — Cast and Director only match names that exist in this library's metadata."
+                : "No titles match these rules yet."}
             </p>
           )}
           {preview.samples.length > 0 && (
@@ -516,7 +583,33 @@ export function LibraryRulesPanel({
           </p>
         </div>
       )}
+      {notice && <p style={{ color: "var(--color-warning)", fontSize: "12px", marginTop: "6px" }}>{notice}</p>}
       {error && <p style={{ color: "var(--color-danger)", fontSize: "12px", marginTop: "6px" }}>{error}</p>}
+
+      {previewing && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.45)",
+            display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem",
+          }}
+        >
+          <div
+            style={{
+              background: "var(--surface-raised)", border: "1px solid var(--border)",
+              borderRadius: "var(--radius)", padding: "18px 22px", maxWidth: "360px",
+              textAlign: "center", color: "var(--text-primary)",
+            }}
+          >
+            <div style={{ fontSize: "22px", marginBottom: "6px" }}>⏳</div>
+            <strong style={{ fontSize: "13px" }}>Dry-running rules…</strong>
+            <p style={{ margin: "6px 0 0", fontSize: "12px", color: "var(--text-secondary)" }}>
+              Checking every title in this library. Large libraries take a few seconds; nothing is being changed.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
