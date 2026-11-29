@@ -1,5 +1,73 @@
 # Curatarr — Progress
 
+## Genre names in rule builder — 2026-11-28
+
+Task: `plan.md` "Selecting genre in rule should allow me select one or more genre
+names from the list rather than requiring me to go lookup an id" ([sprint:scale]
+queue).
+
+### What changed
+
+- `Curatarr.Web/src/components/LibraryRulesPanel.tsx`: added TMDB
+  `GENRE_OPTIONS` id/name pairs and `formatRuleValue`. Genre rules now use a
+  `<select multiple>` of names, store selected ids as a comma-separated string,
+  display names in the rule table, and show names in the delete confirmation.
+  Field changes clear the previous value.
+- Backend unchanged. `RuleField.kind === "genre"` and numeric-id evaluation
+  already existed.
+
+### Commands and results (from repo root)
+
+```
+docker compose build api web
+-> tsc -b && vite build succeeded; bundle index-CngbzBls.js; exit 0
+```
+
+```
+./scripts/promote.sh --sandbox-only
+-> Build complete; sandbox smoke: OK; WIZARD_ONLY=1 test-api.sh PASS;
+   "Sandbox verification PASSED."; exit 0
+```
+
+```
+curl -s -H 'Cache-Control: no-cache' http://localhost:5174/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | sort -u
+-> assets/index-CngbzBls.js; exit 0
+```
+
+```
+./scripts/promote.sh --prod-only
+-> Recreated curatarr-api and curatarr-web; "prod smoke: OK";
+   "Prod deployment and smoke checks PASSED."; exit 0
+```
+
+```
+curl -s -H 'Cache-Control: no-cache' http://localhost:5173/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | sort -u
+Playwright cache-disabled hard refresh of http://localhost:5173/?cb=<timestamp>
+-> both load assets/index-CngbzBls.js; bundle contains
+   "Genres (select one or more)"; exit 0
+```
+
+Manual sandbox verification (Playwright on sandbox `:5174`; the browse extension
+was offline, so Playwright was used instead):
+
+- Rules → Genre replaced the text Value input with listbox
+  "Genres (select one or more)" containing 27 named options.
+- Multi-selected Comedy and Drama. POST body was
+  `{"field":"genre","operator":"in","value":"35,18","action":"approve","priority":0,"enabled":true}`;
+  follow-up GET rules returned `"value":"35,18"`.
+- Rule table displayed `Genre in Comedy, Drama`.
+- Delete confirm message was `Delete rule: genre in Comedy, Drama → approve?`.
+  Accepted it: DELETE returned 200, follow-up GET returned `[]`, and the panel
+  returned "No rules yet for this library."
+
+Prod promotion note:
+
+- `--prod-only` updated the split stack (`curatarr-api`, `curatarr-web`) behind
+  `:5173`. It did not rebuild or rerun sandbox tests.
+- D4 blue/green slots were untouched: `active_slot=blue`, edge upstream
+  `127.0.0.1:15173`, images `ghcr.io/michaelpeele/curatarr-*:prod-d4`. No flip
+  was run; cutover remains a separate user-approved operation.
+
 ## Multiselect "Select all" covers the whole filtered set — 2026-11-28
 
 Task: `plan.md` "When I use the multi select tool, and select all it only selects

@@ -36,6 +36,51 @@ const quietButton: React.CSSProperties = {
   color: "var(--text-primary)",
 };
 
+// TMDB genre names for the library rule builder. Rules still store numeric ids,
+// so users no longer need to look them up. Movie names follow PosterGrid;
+// TV-only genres are appended for Show/Anime libraries.
+const GENRE_OPTIONS = [
+  { id: 28, name: "Action" },
+  { id: 10759, name: "Action & Adventure" },
+  { id: 12, name: "Adventure" },
+  { id: 16, name: "Animation" },
+  { id: 35, name: "Comedy" },
+  { id: 80, name: "Crime" },
+  { id: 99, name: "Documentary" },
+  { id: 18, name: "Drama" },
+  { id: 10751, name: "Family" },
+  { id: 14, name: "Fantasy" },
+  { id: 36, name: "History" },
+  { id: 27, name: "Horror" },
+  { id: 10762, name: "Kids" },
+  { id: 10402, name: "Music" },
+  { id: 9648, name: "Mystery" },
+  { id: 10763, name: "News" },
+  { id: 10764, name: "Reality" },
+  { id: 10749, name: "Romance" },
+  { id: 878, name: "Sci-Fi" },
+  { id: 10765, name: "Sci-Fi & Fantasy" },
+  { id: 10766, name: "Soap" },
+  { id: 10767, name: "Talk" },
+  { id: 10770, name: "TV Movie" },
+  { id: 53, name: "Thriller" },
+  { id: 10752, name: "War" },
+  { id: 10768, name: "War & Politics" },
+  { id: 37, name: "Western" },
+] as const;
+
+function formatRuleValue(rule: LibraryRule): string {
+  if (rule.field !== "genre") return rule.value;
+  const names = rule.value
+    .split(/[,\|]/)
+    .map((token) => {
+      const id = Number(token.trim());
+      return GENRE_OPTIONS.find((g) => g.id === id)?.name ?? token.trim();
+    })
+    .filter(Boolean);
+  return names.length ? names.join(", ") : rule.value;
+}
+
 /**
  * Per-library automatic rules panel. Fields/operators come from the shared
  * backend registry (/api/library-fields), so adding a grid filter later needs
@@ -81,6 +126,7 @@ export function LibraryRulesPanel({
 
   function chooseField(next: string) {
     setField(next);
+    setValue("");
     const def = usableFields.find((f) => f.value === next);
     if (def && !def.operators.includes(operator)) setOperator(def.operators[0]);
   }
@@ -122,7 +168,7 @@ export function LibraryRulesPanel({
   }
 
   async function handleDelete(rule: LibraryRule) {
-    if (!confirm(`Delete rule: ${rule.field} ${rule.operator} ${rule.value} → ${rule.action}?`)) return;
+    if (!confirm(`Delete rule: ${rule.field} ${rule.operator} ${formatRuleValue(rule)} → ${rule.action}?`)) return;
     try {
       await api.deleteRule(libraryId, rule.id);
       setPreview(null);
@@ -217,7 +263,7 @@ export function LibraryRulesPanel({
                     <td style={{ padding: "4px", color: "var(--text-primary)" }}>
                       {fields.find((f) => f.value === rule.field)?.label ?? rule.field}{" "}
                       <span style={{ color: "var(--text-secondary)" }}>{rule.operator}</span>{" "}
-                      <strong>{rule.value}</strong>
+                      <strong>{formatRuleValue(rule)}</strong>
                     </td>
                     <td style={{ padding: "4px", color: rule.action === "hide" ? "var(--color-danger)" : "var(--color-success)" }}>
                       {rule.action}
@@ -263,10 +309,25 @@ export function LibraryRulesPanel({
               {(selected?.operators ?? []).map((op) => <option key={op} value={op}>{op}</option>)}
             </select>
           </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: "2px", flex: "1 1 160px" }}>
-            <span style={{ color: "var(--text-secondary)" }}>Value {selected?.hint ? `(${selected.hint})` : ""}</span>
-            <input value={value} onChange={(e) => setValue(e.target.value)} style={{ ...inputStyle, width: "100%" }} placeholder="e.g. Family or PG,TV-MA" required />
-          </label>
+          {selected?.kind === "genre" ? (
+            <label style={{ display: "flex", flexDirection: "column", gap: "2px", flex: "1 1 200px" }}>
+              <span style={{ color: "var(--text-secondary)" }}>Genres (select one or more)</span>
+              <select
+                multiple
+                value={value.split(/[,\|]/).map((token) => token.trim()).filter((token) => GENRE_OPTIONS.some((g) => String(g.id) === token))}
+                onChange={(e) => setValue(Array.from(e.target.selectedOptions, (option) => option.value).join(","))}
+                style={{ ...inputStyle, width: "100%", minHeight: "80px" }}
+                required
+              >
+                {GENRE_OPTIONS.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            </label>
+          ) : (
+            <label style={{ display: "flex", flexDirection: "column", gap: "2px", flex: "1 1 160px" }}>
+              <span style={{ color: "var(--text-secondary)" }}>Value {selected?.hint ? `(${selected.hint})` : ""}</span>
+              <input value={value} onChange={(e) => setValue(e.target.value)} style={{ ...inputStyle, width: "100%" }} placeholder="e.g. Family or PG,TV-MA" required />
+            </label>
+          )}
           <label style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
             <span style={{ color: "var(--text-secondary)" }}>Action</span>
             <select value={action} onChange={(e) => setAction(e.target.value as RuleAction)} style={inputStyle}>

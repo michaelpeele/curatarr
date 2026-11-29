@@ -87,7 +87,7 @@ Match wiring consumes the finished chain.
 
 ## Sprint: scale and security — sprint:scale
 
-- [ ] Selecting genre in rule should allow me select one or more genre names from the list rather than requiring me to go lookup an id
+- [x] Selecting genre in rule should allow me select one or more genre names from the list rather than requiring me to go lookup an id
 - [x] (validation: Sprint) [Sprint] Validation [sprint:packaging]
 - [ ] Parallelize scanning across source roots — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#multi-root-scanning) [sprint:scale]
 - [ ] Add API token auth for external clients — see [PLAN-looparr-scale.md](.project_documents/PLAN-looparr-scale.md#api-token-auth) [sprint:scale]
