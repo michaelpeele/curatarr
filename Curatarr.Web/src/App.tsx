@@ -244,24 +244,46 @@ function LoginScreen({
   );
 }
 
-const VIEW_STORAGE_KEY = "curatarr.view";
+const LEGACY_VIEW_KEY = "curatarr.view";
+const LIBRARY_STORAGE_KEY = "curatarr.library";
 
-/** Refresh returns to where the user was, not always the library grid. */
-function readStoredView(): ViewKey {
+/**
+ * The active page lives in the URL hash, so refresh, Back/Forward, and pasted
+ * links all land where the user expects without server-side routing.
+ */
+function readViewFromHash(): ViewKey | null {
+  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0];
+  return raw && raw in PAGE_LABELS_BY_KEY ? (raw as ViewKey) : null;
+}
+
+function readInitialView(): ViewKey {
+  const fromHash = readViewFromHash();
+  if (fromHash) return fromHash;
   try {
-    const stored = localStorage.getItem(VIEW_STORAGE_KEY);
-    return stored && stored in PAGE_LABELS_BY_KEY ? (stored as ViewKey) : "library";
-  } catch {
-    return "library";
-  }
+    // One-time carry-over from the localStorage-only build.
+    const stored = localStorage.getItem(LEGACY_VIEW_KEY);
+    if (stored && stored in PAGE_LABELS_BY_KEY) return stored as ViewKey;
+  } catch { /* storage disabled */ }
+  return "library";
+}
+
+function readStoredLibraryId(): string | null {
+  try { return localStorage.getItem(LIBRARY_STORAGE_KEY); } catch { return null; }
 }
 
 function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const isAdmin = me.roles.includes("Admin");
-  const [view, setViewState] = useState<ViewKey>(readStoredView);
+  const [view, setViewState] = useState<ViewKey>(readInitialView);
   const setView = useCallback((next: ViewKey) => {
     setViewState(next);
-    try { localStorage.setItem(VIEW_STORAGE_KEY, next); } catch { /* storage disabled */ }
+    if (window.location.hash !== `#${next}`) window.location.hash = next;
+  }, []);
+
+  // Back/Forward and hand-edited hashes both land here.
+  useEffect(() => {
+    const onHashChange = () => setViewState(readViewFromHash() ?? "library");
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
   // Access-control hardening (Sprint 4 item 2): the Sidebar already hides
@@ -279,7 +301,10 @@ function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
 
   const [libraries, setLibraries] = useState<(VirtualLibrary & { myRole?: MembershipRole })[]>([]);
   const [librariesVersion, setLibrariesVersion] = useState(0);
-  const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(null);
+  const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(readStoredLibraryId);
+  useEffect(() => {
+    try { if (selectedLibraryId) localStorage.setItem(LIBRARY_STORAGE_KEY, selectedLibraryId); } catch { /* storage disabled */ }
+  }, [selectedLibraryId]);
   const [selectedLibMediaType, setSelectedLibMediaType] = useState<MediaKind | null>(null);
   useEffect(() => {
     if (!selectedLibraryId) { setSelectedLibMediaType(null); return; }

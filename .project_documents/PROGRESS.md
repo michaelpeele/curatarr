@@ -113,6 +113,29 @@ OUTPUT_MOUNT_MODE=rw docker compose -f docker-compose.slot.yml \
   container was recreated from the new image; `:5173`, `:5174`, `:15273` and the
   edge all serve the same bundle, and `/output` stays `rw`.
 
+### Routing and remembered libraries (same day)
+
+- Pages now live in the URL hash (`#rules`, `#settings-logs`, …). Navigation
+  writes the hash, `hashchange` restores it, so refresh, deep links and browser
+  Back/Forward all work. The previous `curatarr.view` localStorage value is read
+  once as a fallback so the upgrade doesn't lose the current page; no server
+  routing or nginx changes were needed.
+- The library selection is remembered in localStorage: `curatarr.rules-library`
+  for the Rules page and `curatarr.library` for the grid/calendar bottom bar.
+  Stored ids are validated against the loaded libraries and fall back to the
+  first one.
+
+Playwright on sandbox `:5174` (`.looparr/browser-val/routing.js`):
+
+- `/#rules` deep link lands on Rules; clicking Library → `#library`, Rules →
+  `#rules`; Back → `#library` with Rules unmounted; Forward → `#rules` again.
+- Rules page after reload: `Movies Library (Movie)`.
+- Library grid after reload: `Kids Movies`.
+
+Rebuilt web, sandbox gate PASS, `--prod-only` PASS, green slot web recreated;
+`:5173`, `:5174`, `:15273` and the edge serve the same bundle and green `/output`
+remains `rw`.
+
 ### Not done / follow-ups
 
 - The `plan.md` genre line stays unchecked (the operator unchecked it for looparr);

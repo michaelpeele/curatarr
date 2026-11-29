@@ -5,6 +5,8 @@ import { LibraryRulesPanel } from "./LibraryRulesPanel";
 
 type LibraryWithRole = VirtualLibrary & { myRole?: MembershipRole };
 
+const RULES_LIBRARY_KEY = "curatarr.rules-library";
+
 interface ReconcileResult {
   created: string[];
   removed: string[];
@@ -29,8 +31,16 @@ export function RulesPage({
 }) {
   const { showToast } = useToast();
   const [libraries, setLibraries] = useState<LibraryWithRole[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Remember the library under test across refreshes; the load effect below
+  // falls back to the first library when the stored id no longer exists.
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    try { return localStorage.getItem(RULES_LIBRARY_KEY); } catch { return null; }
+  });
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try { if (selectedId) localStorage.setItem(RULES_LIBRARY_KEY, selectedId); } catch { /* storage disabled */ }
+  }, [selectedId]);
 
   useEffect(() => {
     const load = isAdmin ? api.listAllLibraries() : api.listMyLibraries();
