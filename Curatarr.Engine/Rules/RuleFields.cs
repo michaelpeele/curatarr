@@ -25,6 +25,20 @@ public static class RuleFields
     public const string Approve = "approve";
     public const string Hide = "hide";
 
+    /// <summary>How the clauses of one multi-part rule combine.</summary>
+    public const string CombinatorAnd = "and";
+    public const string CombinatorOr = "or";
+    public static readonly IReadOnlyList<string> Combinators = [CombinatorAnd, CombinatorOr];
+
+    /// <summary>Fields whose value is free text, so the builder searches real library values.</summary>
+    public static readonly IReadOnlyList<string> FreeTextFields = ["cast", "director", "studio", "network"];
+
+    public static bool IsValidCombinator(string? combinator) =>
+        Combinators.Contains((combinator ?? CombinatorAnd).Trim().ToLowerInvariant());
+
+    public static bool IsFreeText(string? field) =>
+        FreeTextFields.Contains((field ?? "").Trim().ToLowerInvariant());
+
     private static readonly string[] AllMedia = ["Movie", "Show", "Anime"];
 
     /// <summary>Registry order is also the order offered in the UI.</summary>

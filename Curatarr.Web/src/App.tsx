@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, setUnauthorizedHandler, Me, VirtualLibrary, MembershipRole, MediaKind } from "./api/client";
 import { PosterGrid } from "./components/PosterGrid";
 import { Sidebar, ViewKey, PAGE_LABELS_BY_KEY } from "./components/Sidebar";
@@ -244,9 +244,25 @@ function LoginScreen({
   );
 }
 
+const VIEW_STORAGE_KEY = "curatarr.view";
+
+/** Refresh returns to where the user was, not always the library grid. */
+function readStoredView(): ViewKey {
+  try {
+    const stored = localStorage.getItem(VIEW_STORAGE_KEY);
+    return stored && stored in PAGE_LABELS_BY_KEY ? (stored as ViewKey) : "library";
+  } catch {
+    return "library";
+  }
+}
+
 function AuthedApp({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const isAdmin = me.roles.includes("Admin");
-  const [view, setView] = useState<ViewKey>("library");
+  const [view, setViewState] = useState<ViewKey>(readStoredView);
+  const setView = useCallback((next: ViewKey) => {
+    setViewState(next);
+    try { localStorage.setItem(VIEW_STORAGE_KEY, next); } catch { /* storage disabled */ }
+  }, []);
 
   // Access-control hardening (Sprint 4 item 2): the Sidebar already hides
   // admin-only entries, but a stale/leftover view state (or a demoted user

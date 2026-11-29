@@ -10,10 +10,13 @@ public sealed record RuleDraft(
     string? Action,
     int Priority = 0,
     bool Enabled = true,
-    string? Id = null)
+    string? Id = null,
+    string? GroupId = null,
+    string? Combinator = null)
 {
     public static RuleDraft From(LibraryRule rule) => new(
-        rule.Field, rule.Operator, rule.Value, rule.Action, rule.Priority, rule.Enabled, rule.Id);
+        rule.Field, rule.Operator, rule.Value, rule.Action, rule.Priority, rule.Enabled, rule.Id,
+        rule.GroupId, rule.Combinator);
 }
 
 /// <summary>A validated rule ready for repeated evaluation over many rows.</summary>
@@ -27,6 +30,27 @@ public sealed class RuleSpec
     public required string Value { get; init; }
     public required IReadOnlyList<string> Values { get; init; }
     public required IReadOnlyList<int> Numbers { get; init; }
+    public int Priority { get; init; }
+    public bool Enabled { get; init; }
+
+    /// <summary>Null for legacy single-clause rules; otherwise the multi-part rule id.</summary>
+    public string? GroupId { get; init; }
+
+    /// <summary>"and" or "or" -- how this clause combines with its group siblings.</summary>
+    public string Combinator { get; init; } = RuleFields.CombinatorAnd;
+}
+
+/// <summary>
+/// One user-facing rule: one or more clauses plus one action and priority.
+/// Legacy single-clause rows become a group of one, so the grid's existing
+/// later-rule-wins ordering and the manual-wins guard are unchanged.
+/// </summary>
+public sealed class RuleGroup
+{
+    public required string Id { get; init; }
+    public required IReadOnlyList<RuleSpec> Clauses { get; init; }
+    public required string Combinator { get; init; }
+    public required string Action { get; init; }
     public int Priority { get; init; }
     public bool Enabled { get; init; }
 }
@@ -73,12 +97,24 @@ public sealed class RuleEvaluation
     public IReadOnlyList<string> Unhide { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> Samples { get; init; } = Array.Empty<string>();
 
-    public RulePreviewDto Preview() => new(Approve.Count, Hide.Count, Samples);
+    /// <summary>Rows the rules match, regardless of the decision already on them.</summary>
+    public int Matched { get; init; }
+
+    /// <summary>Matched rows a manual approve/hide wins over, so a rule never touches them.</summary>
+    public int BlockedByManual { get; init; }
+
+    /// <summary>Matched rows already in the rule's state (a previous Apply or manual).</summary>
+    public int Settled { get; init; }
+
+    public RulePreviewDto Preview() =>
+        new(Approve.Count, Hide.Count, Matched, BlockedByManual, Settled, Samples);
 
     public RuleCountsDto Counts() => new(Approve.Count, Hide.Count, Unapprove.Count, Unhide.Count);
 }
 
-public sealed record RulePreviewDto(int ToApprove, int ToHide, IReadOnlyList<string> Samples);
+public sealed record RulePreviewDto(
+    int ToApprove, int ToHide, int Matched, int BlockedByManual, int Settled,
+    IReadOnlyList<string> Samples);
 
 public sealed record RuleCountsDto(int Approved, int Hidden, int Unapproved, int Unhidden);
 

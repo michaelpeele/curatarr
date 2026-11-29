@@ -1,5 +1,125 @@
 # Curatarr — Progress
 
+## Multi-part rules, chip values, searchable cast/director/studio/network — 2026-11-29
+
+Task: extend the rule builder beyond single-clause rules (user request following the
+"genre names in rule" item). Split prod and the D4 green slot (the tailnet path)
+both carry this build.
+
+### What changed
+
+- `Curatarr.Engine/Data/Models.cs`, migration `20261129011858_AddRuleGroups`:
+  `LibraryRule.GroupId` (null = legacy single-clause rule) and `Combinator`
+  (`and`/`or`, column default `and` so existing rows validate).
+- `Curatarr.Engine/Rules/RuleEvaluator.cs`: `Group()` collapses clauses into one
+  rule and `MatchesGroup()` applies AND (all clauses) or OR (any clause). Later
+  groups still win by priority; manual decisions still win. Empty/legacy
+  combinators read as `and`.
+- `Curatarr.Engine/Rules/RuleValueSuggestions.cs`: pure distinct-value search for
+  cast, director/creator, studio, network over the selected library's rows.
+- `Curatarr.Engine/Rules/RuleModels.cs`, `RuleApplication.cs`: group type, preview
+  counters (`Matched`, `BlockedByManual`, `Settled`), audit `RuleCount` now counts
+  rules rather than clauses.
+- `Curatarr.Api/LibraryRuleEndpoints.cs`: POST accepts `clauses[] + combinator`;
+  PUT/DELETE address a group (`groupId`) or a legacy row (`id`); new
+  `GET /api/virtual-libraries/{id}/rule-values?field=&q=` scoped to the library's
+  media type.
+- `Curatarr.Web/src/components/LibraryRulesPanel.tsx`: rewritten builder — chips
+  with an x for every value, AND/OR selector next to Add rule, staged parts, group
+  rows in the table, Preview/Apply disabled until a rule exists.
+- `Curatarr.Web/src/components/RuleValuePicker.tsx`: option pickers from library
+  facets (genre names via `lib/genres.ts`, ratings), and 1.5s debounced search for
+  the four free-text fields; Enter adds typed text, suggestions add chips.
+- `Curatarr.Web/src/api/client.ts`: `RuleGroupInput`/`RuleSettingsInput`,
+  `createRuleGroup`, `updateRuleSettings`, `deleteRuleGroup`, `searchRuleValues`.
+
+### Semantics
+
+- Values inside one clause are OR (stored comma-separated, evaluated as `in`).
+- Clauses inside one rule are AND or OR, chosen in the builder.
+- Rules keep priority order and later-match-wins; Apply still needs Sync.
+
+### Commands and results
+
+```
+docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+  dotnet test Curatarr.Tests/Curatarr.Tests.csproj --nologo
+-> Passed! 316/316 (new: AND/OR groups, legacy grouping, value suggestions,
+   preview counters, unknown-combinator rejection)
+```
+
+```
+docker compose build api web            -> both images built
+docker compose -f docker-compose.slot.yml --env-file state/cutover/green.env config --quiet -> OK
+./scripts/promote.sh --sandbox-only     -> sandbox smoke OK; WIZARD_ONLY=1 PASS; "Sandbox verification PASSED."
+```
+
+API checks on sandbox (`:5001`, Movies Library): legacy row returned
+`groupId: null, combinator: "and"` after migration; AND group POST returned 2 rows
+with one groupId; preview returned `{toApprove:564,toHide:181,matched:745,...}`;
+`rule-values?field=cast&q=a` returned library values.
+
+Playwright on sandbox `:5174` (`.looparr/browser-val/rules.js`, screenshots
+`shots/rules-search.png`, `rules-saved.png`, `rules-preview.png`):
+
+- Movies Library rules rendered `Genre in Comedy AND Rating equals PG` as one row.
+- Typing "Al" in Cast: 0 value requests after 1s, 1 after the 1.5s debounce;
+  20 suggestions from the library; clicking one produced a removable chip
+  (`Remove 'Weird Al' Yankovic`).
+- Genre picker offered 20 facet options with counts; adding two parts with OR saved
+  `Genre in Comedy OR Cast in 'Weird Al' Yankovic` as a single row.
+- Preview showed `Dry run: 745 to approve, 0 to hide` plus
+  `Matched 745 titles: 0 already in that state, 0 blocked by manual decisions`.
+- One console 401 on first paint (pre-login `/api/me`), no other errors.
+- Test rules created during verification were deleted afterwards.
+
+```
+./scripts/promote.sh --prod-only
+-> prod smoke OK; "Prod deployment and smoke checks PASSED."
+-> :5173 serves assets/index-BIe_yIAu.js (contains the new builder);
+   prod /rules returned [] (migration applied) and rule-values worked.
+```
+
+D4 green slot (active, tailnet `curatarr.tail0307d.ts.net`):
+
+```
+docker tag curatarr-api:latest ghcr.io/michaelpeele/curatarr-api:prod-d4
+docker tag curatarr-web:latest ghcr.io/michaelpeele/curatarr-web:prod-d4
+OUTPUT_MOUNT_MODE=rw docker compose -f docker-compose.slot.yml \
+  --env-file state/cutover/green.env up -d --force-recreate api web
+```
+
+- Previous images kept as `prod-d4-prev` (api + web) for rollback.
+- `:15273` and the edge (`Host: curatarr.tail0307d.ts.net` on `:5180`) serve
+  `assets/index-BIe_yIAu.js`; `/api/bootstrapped` 200; `/output` is `rw` on both
+  slot containers (`/app/data` still `rw`).
+- `state/cutover/green.env` now records `OUTPUT_MOUNT_MODE=rw` so a future slot
+  `up` cannot silently bring the active slot back read-only.
+- Password login on the slot API returns 401 because that slot DB is the
+  cutover snapshot with its own accounts; public access is Tailscale-authenticated
+  and was not changed. Admin login was verified on the split prod stack.
+
+### Follow-up fixes (same day)
+
+- Genre options in the rule builder were listed in TMDB id order (facets sort by
+  id). `RuleValuePicker` now sorts by genre name: Action, Adventure, Animation,
+  Comedy, … Western. Ratings keep their canonical certification order.
+- Refresh always landed on the Library page. `App.tsx` now stores the active view
+  in `localStorage` (`curatarr.view`) and restores it on load; the existing
+  admin-only fallback still applies. Playwright on `:5174`: navigate to Rules,
+  reload, Rules stays active (`stored view = rules`), genre option list verified
+  alphabetical.
+- Rebuilt web, sandbox gate PASS, `--prod-only` PASS, and the green slot web
+  container was recreated from the new image; `:5173`, `:5174`, `:15273` and the
+  edge all serve the same bundle, and `/output` stays `rw`.
+
+### Not done / follow-ups
+
+- The `plan.md` genre line stays unchecked (the operator unchecked it for looparr);
+  this build already satisfies it, so it can be closed or re-run deliberately.
+- No commit was made; changes are in the shared working tree.
+- Duplicate genre id/name tables remain in `PosterGrid.tsx` (rules use `lib/genres.ts`).
+
 ## Genre names in rule builder — 2026-11-28
 
 Task: `plan.md` "Selecting genre in rule should allow me select one or more genre

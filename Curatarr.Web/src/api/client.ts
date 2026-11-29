@@ -339,6 +339,8 @@ export interface ScheduleStatus {
 // duplicated here.
 export type RuleOperator = "equals" | "contains" | "in" | "gte" | "lte";
 export type RuleAction = "approve" | "hide";
+/** How the clauses of one multi-part rule combine. */
+export type RuleCombinator = "and" | "or";
 
 export interface RuleField {
   value: string;
@@ -357,23 +359,47 @@ export interface LibraryRule {
   action: RuleAction;
   priority: number;
   enabled: boolean;
+  /** Null on rows written before multi-part rules; the row id is its group then. */
+  groupId: string | null;
+  combinator: RuleCombinator;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface LibraryRuleInput {
-  id?: string;
+/** One part of a rule. Several values are stored comma-separated (OR). */
+export interface RuleClauseInput {
   field: string;
   operator: string;
   value: string;
+}
+
+/** A whole user-facing rule: clauses + one action/priority. */
+export interface RuleGroupInput {
+  clauses: RuleClauseInput[];
+  combinator: RuleCombinator;
   action: RuleAction;
   priority: number;
-  enabled: boolean;
+  enabled?: boolean;
+}
+
+/** Group-level edit: enable, reorder, or change the action. */
+export interface RuleSettingsInput {
+  id?: string;
+  groupId?: string | null;
+  enabled?: boolean;
+  priority?: number;
+  action?: RuleAction;
 }
 
 export interface RulePreview {
   toApprove: number;
   toHide: number;
+  /** Rows the rules match, whatever decision is already on them. */
+  matched: number;
+  /** Matched rows a manual approve/hide wins over. */
+  blockedByManual: number;
+  /** Matched rows already in the rule's state. */
+  settled: number;
   samples: string[];
 }
 
@@ -848,21 +874,28 @@ export const api = {
   listRuleFields: () => request<RuleField[]>("/api/library-fields"),
   listRules: (libraryId: string) =>
     request<LibraryRule[]>(`/api/virtual-libraries/${libraryId}/rules`),
-  createRule: (libraryId: string, rule: LibraryRuleInput) =>
-    request<LibraryRule>(`/api/virtual-libraries/${libraryId}/rules`, {
+  createRuleGroup: (libraryId: string, rule: RuleGroupInput) =>
+    request<LibraryRule[]>(`/api/virtual-libraries/${libraryId}/rules`, {
       method: "POST",
       body: JSON.stringify(rule),
     }),
-  updateRule: (libraryId: string, rule: LibraryRuleInput) =>
-    request<LibraryRule>(`/api/virtual-libraries/${libraryId}/rules`, {
+  updateRuleSettings: (libraryId: string, settings: RuleSettingsInput) =>
+    request<LibraryRule[]>(`/api/virtual-libraries/${libraryId}/rules`, {
       method: "PUT",
-      body: JSON.stringify(rule),
+      body: JSON.stringify(settings),
     }),
-  deleteRule: (libraryId: string, ruleId: string) =>
+  deleteRuleGroup: (libraryId: string, target: { id?: string; groupId?: string | null }) =>
     request<{ removed: number }>(`/api/virtual-libraries/${libraryId}/rules`, {
       method: "DELETE",
-      body: JSON.stringify({ id: ruleId }),
+      body: JSON.stringify(target),
     }),
+  // Search-as-you-type values for cast/director/studio/network, scoped to the
+  // library so only names a rule can actually match are offered.
+  searchRuleValues: (libraryId: string, field: string, q: string) =>
+    request<string[]>(
+      `/api/virtual-libraries/${libraryId}/rule-values?field=${encodeURIComponent(field)}` +
+      `&q=${encodeURIComponent(q)}`
+    ),
   previewRules: (libraryId: string, ruleIds?: string[]) =>
     request<RulePreview>(`/api/virtual-libraries/${libraryId}/rules/preview`, {
       method: "POST",

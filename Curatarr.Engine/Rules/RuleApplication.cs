@@ -67,7 +67,8 @@ public static class RuleApplication
             Id = Guid.NewGuid().ToString(),
             VirtualLibraryId = libraryId,
             RanAt = DateTime.UtcNow,
-            RuleCount = specs.Count,
+            // One audit count per user-facing rule, not per clause row.
+            RuleCount = RuleEvaluator.Group(specs).Count,
             Approved = counts.Approved,
             Hidden = counts.Hidden,
             Unapproved = counts.Unapproved,

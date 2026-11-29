@@ -313,6 +313,16 @@ public class LibraryRule
     /// <summary>"approve" or "hide".</summary>
     public string Action { get; set; } = default!;
 
+    /// <summary>
+    /// Clauses that share this id form one multi-part rule (RuleEvaluator.Group).
+    /// Null keeps a legacy single-clause rule as its own group, so rows written
+    /// before multi-part rules existed keep evaluating exactly as before.
+    /// </summary>
+    public string? GroupId { get; set; }
+
+    /// <summary>"and" or "or": how the clauses of this group combine.</summary>
+    public string Combinator { get; set; } = "and";
+
     /// <summary>Lower runs first; a later matching rule overrides an earlier outcome.</summary>
     public int Priority { get; set; }
 

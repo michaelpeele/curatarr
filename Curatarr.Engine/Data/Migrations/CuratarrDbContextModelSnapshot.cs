@@ -160,6 +160,10 @@ namespace Curatarr.Engine.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Combinator")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -168,6 +172,9 @@ namespace Curatarr.Engine.Data.Migrations
 
                     b.Property<string>("Field")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GroupId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Operator")
@@ -409,10 +416,10 @@ namespace Curatarr.Engine.Data.Migrations
                     b.Property<string>("PosterUrl")
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("ProviderItemId")
+                    b.Property<string>("ProductionCompanies")
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("ProductionCompanies")
+                    b.Property<string>("ProviderItemId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Rating")

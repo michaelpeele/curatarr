@@ -34,6 +34,9 @@ Verified 2026-11-26: 143 tests, 141 passed, 2 failed (see *Current baseline* bel
 exit code is 1 while those two fail — do not pipe it through `head`/`tail` without `set -o pipefail`,
 or the failure is hidden.
 
+Verified 2026-11-29: 316 tests, 316 passed — adds multi-part rule groups (AND/OR), legacy
+single-clause grouping, free-text value suggestions, and preview match counters.
+
 Sandbox suites (never the full suite against prod — it creates users and libraries):
 
 ```bash

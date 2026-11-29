@@ -44,6 +44,17 @@ public static class RuleEvaluator
             return false;
         }
 
+        // Rows migrated before multi-part rules existed carry an empty
+        // combinator; they are single-clause rules, so "and" is the safe read.
+        var combinator = string.IsNullOrWhiteSpace(draft.Combinator)
+            ? RuleFields.CombinatorAnd
+            : draft.Combinator.Trim().ToLowerInvariant();
+        if (!RuleFields.Combinators.Contains(combinator))
+        {
+            error = $"Unknown combinator '{draft.Combinator}'. Valid combinators: {string.Join(", ", RuleFields.Combinators)}";
+            return false;
+        }
+
         var rawValue = (draft.Value ?? "").Trim();
         if (rawValue.Length == 0)
         {
@@ -105,6 +116,8 @@ public static class RuleEvaluator
             Numbers = numbers,
             Priority = draft.Priority,
             Enabled = draft.Enabled,
+            GroupId = string.IsNullOrWhiteSpace(draft.GroupId) ? null : draft.GroupId.Trim(),
+            Combinator = combinator,
         };
         return true;
     }
@@ -128,6 +141,42 @@ public static class RuleEvaluator
     /// <summary>Lower Priority first; Id breaks ties so re-runs are deterministic.</summary>
     public static IReadOnlyList<RuleSpec> Order(IEnumerable<RuleSpec> rules) =>
         rules.OrderBy(r => r.Priority).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// Collapses clause rows into user-facing rules. A clause with no GroupId is
+    /// a legacy rule of its own, so existing libraries evaluate identically.
+    /// The group's action/priority/enabled come from its first clause; the API
+    /// writes those to every clause of a group and rejects mismatched updates.
+    /// </summary>
+    public static IReadOnlyList<RuleGroup> Group(IEnumerable<RuleSpec> specs) =>
+        // A clause with no GroupId is a rule of its own. Ad-hoc drafts that also
+        // carry no Id (previews and tests build them without one) must not
+        // collapse together, so each gets a positional key instead.
+        specs.Select((spec, index) => (spec, Key: string.IsNullOrWhiteSpace(spec.GroupId)
+                ? (string.IsNullOrWhiteSpace(spec.Id) ? $"clause:{index}" : spec.Id)
+                : spec.GroupId))
+            .GroupBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(groups =>
+            {
+                var clauses = Order(groups.Select(entry => entry.spec)).ToList();
+                return new RuleGroup
+                {
+                    Id = groups.Key,
+                    Clauses = clauses,
+                    Combinator = clauses[0].Combinator,
+                    Action = clauses[0].Action,
+                    Priority = clauses[0].Priority,
+                    Enabled = clauses.Any(c => c.Enabled),
+                };
+            })
+            .OrderBy(g => g.Priority).ThenBy(g => g.Id, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>AND needs every clause to match; OR needs one.</summary>
+    public static bool MatchesGroup(GridRow row, RuleGroup group) =>
+        group.Combinator == RuleFields.CombinatorOr
+            ? group.Clauses.Any(clause => Matches(row, clause))
+            : group.Clauses.All(clause => Matches(row, clause));
 
     public static bool Matches(GridRow row, RuleSpec rule)
     {
@@ -167,45 +216,61 @@ public static class RuleEvaluator
     {
         // Media-type scoping: a Movie library never evaluates Show rows, and a
         // later rule simply overwrites the previous outcome (Priority order).
-        var ordered = Order(rules.Where(r => r.Enabled));
+        // Multi-part rules are evaluated as one group; clause values inside a
+        // clause are already OR'ed by the callers (operator "in").
+        var ordered = Group(rules.Where(r => r.Enabled)).Where(g => g.Enabled).ToList();
         var approve = new List<string>();
         var hide = new List<string>();
         var unapprove = new List<string>();
         var unhide = new List<string>();
         var samples = new List<string>();
         var seenSamples = new HashSet<string>(StringComparer.Ordinal);
+        var matched = 0;
+        var blockedByManual = 0;
+        var settled = 0;
 
         foreach (var row in rows)
         {
             if (!GridFilters.InMediaType(row, libraryMediaType)) continue;
-            if (annotations.IsManuallyDecided(row.Id)) continue;
 
             string? outcome = null;
-            foreach (var rule in ordered)
+            foreach (var group in ordered)
             {
-                if (Matches(row, rule))
-                    outcome = rule.Action; // later match wins (Rules run in Priority order)
+                if (MatchesGroup(row, group))
+                    outcome = group.Action; // later match wins (Rules run in Priority order)
+            }
+
+            // A rule that matches only manually decided titles changes nothing;
+            // preview reports that instead of a bare zero.
+            if (annotations.IsManuallyDecided(row.Id))
+            {
+                if (outcome is not null) { matched++; blockedByManual++; }
+                continue;
             }
 
             var wasApproved = annotations.RuleApproved.Contains(row.Id);
             var wasHidden = annotations.RuleHidden.Contains(row.Id);
 
+            if (outcome is null)
+            {
+                // Stale rule-owned rows are rewound when their rule stops matching.
+                if (wasApproved) unapprove.Add(row.Id);
+                if (wasHidden) unhide.Add(row.Id);
+                continue;
+            }
+            matched++;
+
             if (outcome == RuleFields.Approve)
             {
-                if (!wasApproved) approve.Add(row.Id);
+                if (!wasApproved) approve.Add(row.Id); else settled++;
                 if (wasHidden) unhide.Add(row.Id);
                 AddSample(samples, seenSamples, row);
             }
             else if (outcome == RuleFields.Hide)
             {
-                if (!wasHidden) hide.Add(row.Id);
+                if (!wasHidden) hide.Add(row.Id); else settled++;
                 if (wasApproved) unapprove.Add(row.Id);
                 AddSample(samples, seenSamples, row);
-            }
-            else
-            {
-                if (wasApproved) unapprove.Add(row.Id);
-                if (wasHidden) unhide.Add(row.Id);
             }
         }
 
@@ -223,6 +288,9 @@ public static class RuleEvaluator
             Unapprove = unapprove,
             Unhide = unhide,
             Samples = samples,
+            Matched = matched,
+            BlockedByManual = blockedByManual,
+            Settled = settled,
         };
     }
 

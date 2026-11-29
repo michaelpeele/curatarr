@@ -9,10 +9,13 @@ namespace Curatarr.Tests;
 
 public class LibraryRuleTests
 {
-    private static RuleSpec Spec(string field, string op, string value, string action = "approve", int priority = 0)
+    private static RuleSpec Spec(
+        string field, string op, string value, string action = "approve", int priority = 0,
+        string? groupId = null, string? combinator = null)
     {
         var ok = RuleEvaluator.TryPrepare(
-            new RuleDraft(field, op, value, action, priority), out var spec, out var error);
+            new RuleDraft(field, op, value, action, priority, GroupId: groupId, Combinator: combinator),
+            out var spec, out var error);
         Assert.True(ok, error);
         return spec!;
     }
@@ -150,6 +153,98 @@ public class LibraryRuleTests
     }
 
     [Fact]
+    public void And_group_requires_every_clause_to_match()
+    {
+        var row = Row("m1"); // Comedy (35) + Family (10751), rating PG
+        var hit = new[]
+        {
+            Spec("genre", "in", "35", groupId: "g1", combinator: "and"),
+            Spec("rating", "equals", "PG", groupId: "g1", combinator: "and"),
+        };
+        Assert.Equal(new[] { "m1" }, RuleEvaluator.Evaluate([row], hit, "Movie", Manual()).Approve);
+
+        var miss = new[]
+        {
+            Spec("genre", "in", "35", groupId: "g2", combinator: "and"),
+            Spec("rating", "equals", "R", groupId: "g2", combinator: "and"),
+        };
+        var result = RuleEvaluator.Evaluate([row], miss, "Movie", Manual());
+        Assert.Empty(result.Approve);
+        Assert.Empty(result.Hide);
+    }
+
+    [Fact]
+    public void Or_group_needs_one_clause_and_several_values_in_a_clause_are_ored()
+    {
+        var row = Row("m1");
+        var anyOf = new[]
+        {
+            Spec("genre", "in", "27", groupId: "g1", combinator: "or"),
+            Spec("rating", "equals", "PG", groupId: "g1", combinator: "or"),
+        };
+        Assert.Equal(new[] { "m1" }, RuleEvaluator.Evaluate([row], anyOf, "Movie", Manual()).Approve);
+
+        // Chips inside one clause are a single "in" predicate.
+        Assert.True(RuleEvaluator.Matches(row, Spec("genre", "in", "27,18")) == false);
+        Assert.True(RuleEvaluator.Matches(row, Spec("genre", "in", "35,18")));
+    }
+
+    [Fact]
+    public void Legacy_single_clause_rules_stay_one_group_and_later_groups_win()
+    {
+        var row = Row("m1");
+        var hide = new[]
+        {
+            Spec("genre", "in", "35", action: "hide", groupId: "g1", combinator: "and"),
+            Spec("rating", "equals", "PG", action: "hide", groupId: "g1", combinator: "and"),
+        };
+        // No GroupId: its own rule, exactly like every row written before v1.1.
+        var approve = Spec("year", "gte", "2000", action: "approve", priority: 10);
+        var specs = hide.Concat([approve]).ToList();
+
+        var groups = RuleEvaluator.Group(specs);
+        Assert.Equal(2, groups.Count);
+        Assert.Equal(2, groups[0].Clauses.Count);
+        Assert.Single(groups[1].Clauses);
+
+        var result = RuleEvaluator.Evaluate([row], specs, "Movie", Manual());
+        Assert.Equal(new[] { "m1" }, result.Approve);
+        Assert.Empty(result.Hide);
+    }
+
+    [Fact]
+    public void Validation_rejects_unknown_combinator()
+    {
+        Assert.Contains("Unknown combinator",
+            RuleEvaluator.Validate(new RuleDraft("genre", "in", "35", "approve", Combinator: "xor"))!);
+        Assert.Null(RuleEvaluator.Validate(new RuleDraft("genre", "in", "35", "approve", Combinator: "OR")));
+    }
+
+    [Fact]
+    public void Value_suggestions_offer_library_values_deduplicated_and_limited()
+    {
+        var rows = new[]
+        {
+            Row("m1"),
+            new GridRow
+            {
+                Id = "m2", MediaType = "Movie", Cast = "bob|Carol",
+                ProductionCompanies = "pixar", Networks = "NBC", Director = "Kyle",
+            },
+        };
+
+        Assert.Equal(new[] { "Alice", "Bob", "Carol" }, RuleValueSuggestions.Build(rows, "cast", null));
+        Assert.Equal(new[] { "Bob" }, RuleValueSuggestions.Build(rows, "cast", "bo"));
+        Assert.Equal(new[] { "Alice", "Bob" }, RuleValueSuggestions.Build(rows, "cast", null, 2));
+
+        // Shows store their director as creators, so both feed the same field.
+        Assert.Equal(new[] { "Jane", "Kyle" }, RuleValueSuggestions.Build(rows, "director", null));
+        Assert.Equal(new[] { "Disney", "Pixar" }, RuleValueSuggestions.Build(rows, "studio", null));
+        Assert.Equal(new[] { "NBC", "PBS" }, RuleValueSuggestions.Build(rows, "network", null));
+        Assert.Empty(RuleValueSuggestions.Build(rows, "genre", null));
+    }
+
+    [Fact]
     public async Task Preview_never_mutates_and_apply_is_idempotent_and_audited()
     {
         using var connection = OpenDatabase(out var db);
@@ -183,6 +278,40 @@ public class LibraryRuleTests
         Assert.Single(db.VirtualLibraryItems);
         Assert.Equal(2, db.LibraryRuleRuns.Count());
         Assert.Empty(db.SymlinkRecords); // no reconcile / Plex call from Apply
+    }
+
+    [Fact]
+    public async Task Preview_explains_zero_changes_from_manual_decisions_and_previous_apply()
+    {
+        using var connection = OpenDatabase(out var db);
+        var library = Seed(db);
+        db.LibraryRules.Add(new LibraryRule
+        {
+            Id = "r1", VirtualLibraryId = library.Id, Field = "genre", Operator = "in",
+            Value = "35", Action = "approve", Priority = 0, Enabled = true, Combinator = "and",
+        });
+        // Manual hide wins over the approve rule for the only matching title.
+        db.HiddenItems.Add(new HiddenItem
+        {
+            Id = "h1", VirtualLibraryId = library.Id, SourceItemId = "m3", SetByRule = false,
+        });
+        db.SaveChanges();
+
+        var blocked = await RuleApplication.PreviewAsync(db, library.Id);
+        Assert.Equal(0, blocked.ToApprove);
+        Assert.Equal(1, blocked.Matched);
+        Assert.Equal(1, blocked.BlockedByManual);
+
+        db.HiddenItems.RemoveRange(db.HiddenItems);
+        await db.SaveChangesAsync();
+        Assert.Equal(1, (await RuleApplication.PreviewAsync(db, library.Id)).ToApprove);
+        await RuleApplication.ApplyAsync(db, library.Id);
+
+        // Second dry run shows why it is 0: the rule already owns the title.
+        var settled = await RuleApplication.PreviewAsync(db, library.Id);
+        Assert.Equal(0, settled.ToApprove);
+        Assert.Equal(1, settled.Matched);
+        Assert.Equal(1, settled.Settled);
     }
 
     [Fact]
